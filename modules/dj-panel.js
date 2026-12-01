@@ -135,7 +135,7 @@
                 // La respuesta local aparece primero. La nube puede enriquecerla, pero nunca bloquea al usuario.
                 try {
                     const controller = new AbortController();
-                    const timeout = setTimeout(() => controller.abort(), 2500);
+                    const timeout = setTimeout(() => controller.abort(), 30000);
                     const response = await fetch('/api/dj', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal, body: JSON.stringify({ message: text, context: { current: current ? { title: current.title, artist: current.artist } : null, queueSize: visibleQueue().length } }) });
                     clearTimeout(timeout);
                     const data = await response.json();
