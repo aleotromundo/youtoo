@@ -921,7 +921,12 @@ html { scroll-behavior: smooth; }
 
 /* --- YOU TOO DJ --- */
 .dj-toggle { color: #c9b8ff; }
+.dj-toggle.dj-release-red { color: #ff5b61; }
+.dj-toggle.dj-release-green { color: #62d98a; }
+.dj-toggle.dj-release-yellow { color: #f2cf62; }
+.dj-toggle.dj-release-violet { color: #b995ff; }
 .dj-toggle.active, .dj-toggle:hover { color: #fff; background: rgba(168,120,255,.18); }
+.dj-toggle.dj-release-red.active, .dj-toggle.dj-release-red:hover { color: #ff5b61; }
 .dj-overlay { position: fixed; inset: 0; z-index: 205; background: rgba(1,3,9,.42); opacity: 0; pointer-events: none; transition: opacity .25s var(--ease); }
 .dj-overlay.show { opacity: 1; pointer-events: auto; }
 .dj-panel { position: fixed; top: 0; right: 0; bottom: var(--player-height); width: min(420px, 92vw); z-index: 210; display: flex; flex-direction: column; color: #f7f4ff; background: rgba(20,18,40,.98); border-left: 1px solid rgba(183,155,255,.25); box-shadow: -16px 0 42px rgba(0,0,0,.45); transform: translateX(100%); transition: transform .3s var(--ease); }

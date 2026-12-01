@@ -36,7 +36,8 @@
         const playerControls = document.querySelector('#playerBar .controls');
         if (playerControls) {
             const button = document.createElement('button');
-            button.type = 'button'; button.id = 'djToggleBtn'; button.className = 'btn-control dj-toggle';
+            // Indicador de actualización: rojo en esta versión; próximas publicaciones rotan a verde, amarillo y violeta.
+            button.type = 'button'; button.id = 'djToggleBtn'; button.className = 'btn-control dj-toggle dj-release-red';
             button.title = 'Abrir YouToo DJ'; button.setAttribute('aria-label', 'Abrir YouToo DJ');
             button.setAttribute('aria-controls', 'djPanel'); button.setAttribute('aria-expanded', 'false');
             button.innerHTML = '<i class="fas fa-wand-magic-sparkles" aria-hidden="true"></i>';
