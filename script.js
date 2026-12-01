@@ -8,13 +8,14 @@
         'reserve.js',
         'playback-queue.js',
         'queue-sync.js',
+        'dj-panel.js',
         'lyrics-video.js',
         'player-pwa.js',
         'classic.js'
     ];
     // Versionado explícito para que una PWA o un Service Worker no reutilice
     // un módulo retro anterior después de un despliegue.
-    const ASSET_VERSION = '20261115-0015';
+    const ASSET_VERSION = '20261201-1930';
     const base = '/modules/';
     const loader = document.getElementById('loader');
     const message = document.getElementById('loaderMessage');
