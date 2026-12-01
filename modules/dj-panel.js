@@ -1,6 +1,6 @@
 /* YouToo DJ: panel conversacional y controlador seguro de la cola. */
 (function initYouTooDj() {
-    const state = { open: false, busy: false, messages: [] };
+    const state = { open: false, busy: false, messages: [], recognition: null, voiceListening: false };
     const quickPrompts = [
         ['fa-wand-magic-sparkles', 'Sorprendeme'],
         ['fa-bolt', 'Más energía'],
@@ -36,8 +36,8 @@
         const playerControls = document.querySelector('#playerBar .controls');
         if (playerControls) {
             const button = document.createElement('button');
-            // Indicador de actualización: rojo en esta versión; próximas publicaciones rotan a verde, amarillo y violeta.
-            button.type = 'button'; button.id = 'djToggleBtn'; button.className = 'btn-control dj-toggle dj-release-red';
+            // Indicador de actualización: verde en esta versión; próximas publicaciones rotan a amarillo, violeta y rojo.
+            button.type = 'button'; button.id = 'djToggleBtn'; button.className = 'btn-control dj-toggle dj-release-green';
             button.title = 'Abrir YouToo DJ'; button.setAttribute('aria-label', 'Abrir YouToo DJ');
             button.setAttribute('aria-controls', 'djPanel'); button.setAttribute('aria-expanded', 'false');
             button.innerHTML = '<i class="fas fa-wand-magic-sparkles" aria-hidden="true"></i>';
@@ -56,17 +56,57 @@
             <div class="dj-now" id="djNow"><div class="dj-now-art"><i class="fas fa-music"></i></div><div><small>SONANDO AHORA</small><strong id="djNowTitle">Elegí una canción para empezar</strong><span id="djNowArtist">El DJ se adapta a tu sesión</span></div></div>
             <div class="dj-quick-actions" aria-label="Acciones rápidas"></div>
             <div class="dj-messages" id="djMessages" role="log" aria-live="polite"></div>
-            <form class="dj-form" id="djForm"><input id="djInput" type="text" maxlength="240" autocomplete="off" placeholder="Pedime una canción o un clima..." aria-label="Mensaje para YouToo DJ"><button type="submit" aria-label="Enviar mensaje"><i class="fas fa-arrow-up"></i></button></form>
-            <p class="dj-hint"><i class="fas fa-shield-halved"></i> El DJ solo usa canciones encontradas por YouToo y acciones permitidas.</p>`;
+            <form class="dj-form" id="djForm"><input id="djInput" type="text" maxlength="240" autocomplete="off" placeholder="Pedime una canción o un clima..." aria-label="Mensaje para YouToo DJ"><button type="button" class="dj-voice-btn" id="djVoiceBtn" aria-label="Hablarle al DJ" title="Hablarle al DJ"><i class="fas fa-microphone"></i></button><button type="submit" aria-label="Enviar mensaje"><i class="fas fa-arrow-up"></i></button></form>
+            <p class="dj-hint"><i class="fas fa-shield-halved"></i> El DJ solo usa canciones encontradas por YouToo y acciones permitidas. <span id="djVoiceStatus" class="dj-voice-status" aria-live="polite"></span></p>`;
         if (!overlay.parentNode) document.body.append(overlay);
         if (!panel.parentNode) document.body.append(panel);
         panel.dataset.ready = 'true';
         panel.querySelector('.dj-close').addEventListener('click', () => toggle(false));
         panel.querySelector('#djForm').addEventListener('submit', event => { event.preventDefault(); submit(panel.querySelector('#djInput').value); });
+        setupVoiceInput(panel);
         const quick = panel.querySelector('.dj-quick-actions');
         quickPrompts.forEach(([icon, label]) => { const button = document.createElement('button'); button.type = 'button'; button.innerHTML = `<i class="fas ${icon}"></i>${label}`; button.addEventListener('click', () => submit(label)); quick.appendChild(button); });
         addMessage('dj', 'Hola. Soy el DJ de YouToo. Puedo elegir música, cambiar el clima y ordenar tu Playlist.');
         refreshCurrent();
+    }
+
+    function setupVoiceInput(panel) {
+        const button = panel.querySelector('#djVoiceBtn');
+        const input = panel.querySelector('#djInput');
+        const status = panel.querySelector('#djVoiceStatus');
+        const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!button || !input || !Recognition) {
+            if (button) { button.disabled = true; button.title = 'El reconocimiento de voz no está disponible en este navegador'; }
+            return;
+        }
+        const recognition = new Recognition();
+        recognition.lang = 'es-AR';
+        recognition.interimResults = true;
+        recognition.continuous = false;
+        recognition.maxAlternatives = 1;
+        recognition.onstart = () => {
+            state.voiceListening = true; button.classList.add('is-listening'); button.innerHTML = '<i class="fas fa-stop"></i>'; button.title = 'Dejar de escuchar';
+            if (status) status.textContent = 'Escuchando…';
+        };
+        recognition.onresult = event => {
+            const transcript = Array.from(event.results).map(result => result[0]?.transcript || '').join(' ').trim();
+            input.value = transcript;
+            const finalResult = Array.from(event.results).some(result => result.isFinal);
+            if (finalResult && transcript) window.setTimeout(() => submit(transcript), 120);
+        };
+        recognition.onerror = event => {
+            state.voiceListening = false; button.classList.remove('is-listening'); button.innerHTML = '<i class="fas fa-microphone"></i>'; button.title = 'Hablarle al DJ';
+            if (status) status.textContent = event.error === 'not-allowed' ? 'Permiso de micrófono denegado' : 'No pude entender el audio';
+        };
+        recognition.onend = () => {
+            state.voiceListening = false; button.classList.remove('is-listening'); button.innerHTML = '<i class="fas fa-microphone"></i>'; button.title = 'Hablarle al DJ';
+            window.setTimeout(() => { if (status) status.textContent = ''; }, 1800);
+        };
+        button.addEventListener('click', () => {
+            if (state.voiceListening) { recognition.stop(); return; }
+            try { recognition.start(); } catch (_) {}
+        });
+        state.recognition = recognition;
     }
 
     function refreshCurrent() {
