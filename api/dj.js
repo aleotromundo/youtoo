@@ -4,6 +4,13 @@ function clean(value, max = 240) {
   return String(value || '').replace(/[\u0000-\u001f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
+function usableAiText(value) {
+  const text = clean(value, 420);
+  if (text.length < 20) return null;
+  if (/[¿¡,:;([{\/]$/.test(text)) return null;
+  return text;
+}
+
 function localReply(message, context) {
   const text = clean(message).toLowerCase();
   const current = context?.current;
@@ -73,8 +80,8 @@ async function geminiReply(message, context) {
     });
     if (!response.ok) continue;
     const data = await response.json();
-    const text = (data?.candidates?.[0]?.content?.parts || []).map(part => part?.text || '').join(' ');
-    if (text.trim()) return clean(text, 420);
+    const text = usableAiText((data?.candidates?.[0]?.content?.parts || []).map(part => part?.text || '').join(' '));
+    if (text) return text;
   }
   return null;
 }
@@ -95,7 +102,7 @@ async function openAiReply(message, context) {
   });
   if (!response.ok) return null;
   const data = await response.json();
-  return clean(data?.choices?.[0]?.message?.content, 420) || null;
+  return usableAiText(data?.choices?.[0]?.message?.content);
 }
 
 export default async function handler(req, res) {
