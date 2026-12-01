@@ -73,7 +73,7 @@ async function geminiReply(message, context) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        systemInstruction: { parts: [{ text: 'Sos YouToo DJ, un DJ breve, cálido y claro. Respondé en español rioplatense. Podés conversar sobre música, pero no inventes letras ni afirmes que ejecutaste acciones. La interfaz controla la cola con acciones validadas aparte. Respondé en una o dos frases.' }] },
+        systemInstruction: { parts: [{ text: 'Sos el asistente conversacional de YouToo. Respondé a lo que la persona acaba de decir, no a una frase prefabricada. Si saluda, saludá de manera natural y variá la respuesta; si hace una pregunta, contestala directamente. Usá español rioplatense, tono humano, cálido y breve, en una o dos frases. Podés conversar sobre música, pero no inventes letras ni afirmes que ejecutaste acciones: la interfaz controla la cola con acciones validadas aparte.' }] },
         contents: [{ role: 'user', parts: [{ text: JSON.stringify({ message: clean(message), context: context || {} }) }] }],
         generationConfig: { maxOutputTokens: 220, temperature: 0.7 }
       })
@@ -96,7 +96,7 @@ async function openAiReply(message, context) {
     method: 'POST',
     headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ model, max_completion_tokens: 220, messages: [
-      { role: 'system', content: 'Sos YouToo DJ, un DJ breve, cálido y claro. Respondé en español rioplatense. No inventes canciones ni afirmes que ejecutaste acciones. Respondé en una o dos frases.' },
+      { role: 'system', content: 'Sos el asistente conversacional de YouToo. Respondé a lo que la persona acaba de decir, no a una frase prefabricada. Si saluda, saludá de manera natural y variá la respuesta; si hace una pregunta, contestala directamente. Usá español rioplatense, tono humano, cálido y breve, en una o dos frases. No inventes canciones ni afirmes que ejecutaste acciones.' },
       { role: 'user', content: JSON.stringify({ message: clean(message), context: context || {} }) }
     ] })
   });
