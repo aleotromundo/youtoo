@@ -1,3 +1,5 @@
+let cachedGeminiModelPromise = null;
+
 function clean(value, max = 240) {
   return String(value || '').replace(/[\u0000-\u001f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 }
@@ -12,23 +14,78 @@ function localReply(message, context) {
   return 'Soy el DJ de YouToo. Puedo ayudarte a elegir música y controlar la Playlist sin ejecutar enlaces ni comandos arbitrarios.';
 }
 
-async function cloudReply(message, context) {
-  const apiKey = process.env.DJ_AI_API_KEY || process.env.OPENAI_API_KEY;
-  const baseUrl = String(process.env.DJ_AI_API_URL || process.env.OPENAI_API_BASE || 'https://api.openai.com/v1').replace(/\/$/, '');
+function normalizeGeminiModel(value) {
+  const model = String(value || '').trim();
+  return model ? model.replace(/^models\//, '') : '';
+}
+
+function modelRank(model) {
+  const id = String(model?.baseModelId || model?.name || '').toLowerCase();
+  const methods = Array.isArray(model?.supportedGenerationMethods) ? model.supportedGenerationMethods : [];
+  if (!methods.includes('generateContent')) return -1;
+  if (/embedding|aqa|tts|image|audio|robotics|computer-use/.test(id)) return -1;
+  let score = 0;
+  if (/flash/.test(id)) score += 100;
+  if (/gemini/.test(id)) score += 20;
+  if (/pro/.test(id)) score += 10;
+  if (/preview|experimental|exp/.test(id)) score -= 5;
+  const version = id.match(/gemini-(\d+(?:\.\d+)?)/)?.[1] || '0';
+  score += Number(version) || 0;
+  return score;
+}
+
+async function chooseGeminiModel(apiKey) {
+  const configured = normalizeGeminiModel(process.env.GEMINI_MODEL);
+  if (configured) return configured;
+  if (!cachedGeminiModelPromise) {
+    cachedGeminiModelPromise = fetch(`https://generativelanguage.googleapis.com/v1beta/models?pageSize=100&key=${encodeURIComponent(apiKey)}`)
+      .then(async response => {
+        if (!response.ok) throw new Error('gemini_model_list_failed');
+        const data = await response.json();
+        const selected = (data.models || []).map(model => ({ model, score: modelRank(model) }))
+          .filter(item => item.score >= 0)
+          .sort((a, b) => b.score - a.score)[0]?.model;
+        const baseModelId = normalizeGeminiModel(selected?.baseModelId || selected?.name);
+        if (!baseModelId) throw new Error('gemini_no_text_model');
+        return baseModelId;
+      })
+      .catch(error => { cachedGeminiModelPromise = null; throw error; });
+  }
+  return cachedGeminiModelPromise;
+}
+
+async function geminiReply(message, context) {
+  const apiKey = String(process.env.GEMINI_API_KEY || '').trim();
   if (!apiKey) return null;
-  const model = process.env.DJ_AI_MODEL || 'gpt-6-luna';
+  const model = await chooseGeminiModel(apiKey);
+  const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      systemInstruction: { parts: [{ text: 'Sos YouToo DJ, un DJ breve, cálido y claro. Respondé en español rioplatense. Podés conversar sobre música, pero no inventes letras ni afirmes que ejecutaste acciones. La interfaz controla la cola con acciones validadas aparte. Respondé en una o dos frases.' }] },
+      contents: [{ role: 'user', parts: [{ text: JSON.stringify({ message: clean(message), context: context || {} }) }] }],
+      generationConfig: { maxOutputTokens: 220, temperature: 0.7 }
+    })
+  });
+  if (!response.ok) return null;
+  const data = await response.json();
+  const text = (data?.candidates?.[0]?.content?.parts || []).map(part => part?.text || '').join(' ');
+  return clean(text, 420) || null;
+}
+
+async function openAiReply(message, context) {
+  const apiKey = process.env.DJ_AI_API_KEY || process.env.OPENAI_API_KEY;
+  const baseUrl = String(process.env.DJ_AI_API_URL || process.env.OPENAI_API_BASE || '').replace(/\/$/, '');
+  if (!apiKey || !baseUrl) return null;
+  const model = process.env.DJ_AI_MODEL;
+  if (!model) return null;
   const response = await fetch(`${baseUrl}/chat/completions`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model,
-      max_completion_tokens: 220,
-      reasoning: { effort: 'low' },
-      messages: [
-        { role: 'system', content: 'Sos YouToo DJ, un DJ breve, cálido y claro. Respondé en español rioplatense. No inventes canciones ni afirmes que ejecutaste acciones. La interfaz controla la cola con acciones validadas aparte. Respondé en una o dos frases.' },
-        { role: 'user', content: JSON.stringify({ message: clean(message), context: context || {} }) }
-      ]
-    })
+    body: JSON.stringify({ model, max_completion_tokens: 220, messages: [
+      { role: 'system', content: 'Sos YouToo DJ, un DJ breve, cálido y claro. Respondé en español rioplatense. No inventes canciones ni afirmes que ejecutaste acciones. Respondé en una o dos frases.' },
+      { role: 'user', content: JSON.stringify({ message: clean(message), context: context || {} }) }
+    ] })
   });
   if (!response.ok) return null;
   const data = await response.json();
@@ -41,7 +98,16 @@ export default async function handler(req, res) {
   if (!message) return res.status(400).json({ message: 'Escribí qué querés escuchar.' });
   const context = req.body?.context && typeof req.body.context === 'object' ? req.body.context : {};
   let messageText = null;
-  try { messageText = await cloudReply(message, context); } catch (_) {}
+  let mode = 'local';
+  try {
+    if (process.env.GEMINI_API_KEY) {
+      messageText = await geminiReply(message, context);
+      mode = 'gemini';
+    } else {
+      messageText = await openAiReply(message, context);
+      mode = messageText ? 'cloud' : 'local';
+    }
+  } catch (_) {}
   res.setHeader('Cache-Control', 'no-store');
-  return res.status(200).json({ message: messageText || localReply(message, context), mode: messageText ? 'cloud' : 'local' });
+  return res.status(200).json({ message: messageText || localReply(message, context), mode: messageText ? mode : 'local' });
 }
