@@ -82,6 +82,23 @@
         list.scrollTop = list.scrollHeight;
     }
 
+    function replaceLastDjMessage(text) {
+        const last = state.messages.length - 1;
+        if (last < 0 || state.messages[last].role !== 'dj') return;
+        state.messages[last].text = text;
+        const list = document.getElementById('djMessages');
+        if (list) list.lastElementChild?.querySelector('p')?.replaceChildren(document.createTextNode(text));
+    }
+
+    function localConversation(text, song) {
+        const lower = String(text || '').toLowerCase();
+        if (/energ|bailable|subir|arriba/.test(lower)) return 'Puedo subir la energía. Elegí “Más energía” o pedime un género concreto y preparo una nueva radio.';
+        if (/tranquil|relaj|calma|suave/.test(lower)) return 'Vamos a bajar un cambio. Buscá una canción de referencia y la uso para armar una sesión más tranquila.';
+        if (/letra|lyrics/.test(lower)) return 'La letra se consulta desde el panel de letras de YouToo cuando la pista tiene una fuente verificada.';
+        if (song) return `Estás escuchando “${song.title || 'esta pista'}”${song.artist ? ` de ${song.artist}` : ''}. Puedo buscar algo parecido, cambiar el clima o sumar pistas a la Playlist.`;
+        return 'Soy el DJ de YouToo. Puedo ayudarte a elegir música y controlar la Playlist sin ejecutar enlaces ni comandos arbitrarios.';
+    }
+
     function toggle(force) {
         renderShell(); state.open = typeof force === 'boolean' ? force : !state.open;
         const panel = document.getElementById('djPanel'); const overlay = document.getElementById('djOverlay'); const button = document.getElementById('djToggleBtn');
@@ -112,10 +129,21 @@
                 if (intent.type === 'radio' && typeof startFreshRadioSession === 'function') { startFreshRadioSession(intent.candidates[0]); responseText = `Arranqué una nueva sesión con “${intent.candidates[0].title}” y voy a mantener ese clima.`; }
                 else if (typeof addToQueue === 'function') { for (const song of intent.candidates.slice(0, 3)) await addToQueue(song); responseText = `Sumé ${Math.min(3, intent.candidates.length)} pistas a tu Playlist.`; }
             } else if (intent.type === 'chat') {
-                const current = currentSong(); const response = await fetch('/api/dj', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message: text, context: { current: current ? { title: current.title, artist: current.artist } : null, queueSize: visibleQueue().length } }) });
-                const data = await response.json(); responseText = data.message || 'Puedo ayudarte a elegir música y manejar la Playlist.';
+                const current = currentSong();
+                responseText = localConversation(text, current);
+                addMessage('dj', responseText);
+                // La respuesta local aparece primero. La nube puede enriquecerla, pero nunca bloquea al usuario.
+                try {
+                    const controller = new AbortController();
+                    const timeout = setTimeout(() => controller.abort(), 2500);
+                    const response = await fetch('/api/dj', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal, body: JSON.stringify({ message: text, context: { current: current ? { title: current.title, artist: current.artist } : null, queueSize: visibleQueue().length } }) });
+                    clearTimeout(timeout);
+                    const data = await response.json();
+                    if (data.mode === 'cloud' && data.message) replaceLastDjMessage(data.message);
+                } catch (_) {}
+                responseText = '';
             } else responseText = 'Todavía no encontré candidatos nuevos. Probá con una búsqueda más concreta.';
-            addMessage('dj', responseText);
+            if (responseText) addMessage('dj', responseText);
         } catch (error) { addMessage('dj', 'No pude completar ese pedido. La reproducción actual sigue intacta.'); }
         finally { state.busy = false; document.getElementById('djPanel')?.classList.remove('is-busy'); refreshCurrent(); }
     }
