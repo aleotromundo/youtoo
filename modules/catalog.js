@@ -1127,12 +1127,14 @@ async function performSmartSearch(query, options = {}) {
             if (channelFilter) renderEmptyState(`Sin resultados para "${query}" en este canal`);
             else if (!(await recoverFromTasteHistory(query, requestId))) renderEmptyState(`Sin resultados para "${query}"`, 'No encontramos coincidencias. Probá otra búsqueda o reproducí música para recibir sugerencias basadas en tu historial.');
         }
+        return [...merged, ...openverseTracks];
     } catch (e) {
         if (e?.name === 'AbortError' || requestId !== activeSearchRequestId) return;
         console.warn('No se pudo completar la búsqueda solicitada', e);
         if (channelFilter || !(await recoverFromTasteHistory(query, requestId))) {
             renderEmptyState(`Sin resultados para "${query}"`, 'No encontramos coincidencias. Probá otra búsqueda o reproducí música para recibir sugerencias basadas en tu historial.');
         }
+        return [];
     } finally {
         if (requestId === activeSearchRequestId) setCatalogLoading(false);
     }

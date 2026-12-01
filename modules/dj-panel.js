@@ -112,9 +112,56 @@
         if (!raw) return { type: 'chat', text: 'Decime qué querés escuchar y preparo la sesión.' };
         if (/vaciar|limpiar.*playlist|borrar.*cola/.test(lower)) return { type: 'clear' };
         if (/siguiente|otra|cambi[aá] de tema/.test(lower)) return { type: 'next' };
-        if (/agreg[aá]|sum[aá]|a la playlist|a la cola/.test(lower)) return { type: 'add', candidates: getCandidates() };
-        if (/reproduc|pon[eé]|cambi[aá]|arm[aá]|prepar[aá]|sorprend|m[aá]s energ|tranquil|parecid/.test(lower)) return { type: 'radio', candidates: getCandidates() };
+        if (/^(paus[aá]|pause|det[eé]n|par[aá])/.test(lower)) return { type: 'pause' };
+        if (/^(play|reproduc[ií]|reanuda|segu[ií])\b/.test(lower)) return { type: 'play' };
+        if (/^(anterior|atr[aá]s|retroced[eé]|volver)/.test(lower)) return { type: 'previous' };
+        const seekMatch = lower.match(/(?:adelant[aá]|retroced[eé]|avanz[aá]).*?(\d+)\s*(?:seg|segundo)/);
+        if (seekMatch) return { type: 'seek', delta: /retroced/.test(lower) ? -Number(seekMatch[1]) : Number(seekMatch[1]) };
+        if (/aleatori|shuffle|mezcl[aá]/.test(lower)) return { type: 'shuffle' };
+        if (/sac[aá]|quit[aá]|elimin[aá].*(pista|canci[oó]n|cola)|remove/.test(lower)) return { type: 'remove' };
+        if (/historial|historia/.test(lower)) return { type: 'history', query: lower.replace(/^.*?(?:historial|historia)\s*(?:de|con|buscar)?\s*/i, '').trim() };
+        if (/volumen|sub[ií].*(volumen|sonido)|baj[aá].*(volumen|sonido)/.test(lower)) {
+            const percent = lower.match(/(\d{1,3})\s*%/)?.[1];
+            return { type: 'volume', value: percent ? Math.max(0, Math.min(100, Number(percent))) / 100 : null, delta: /baj[aá]/.test(lower) ? -0.1 : /sub[ií]/.test(lower) ? 0.1 : 0 };
+        }
+        if (/agreg[aá]|sum[aá]|a la playlist|a la cola/.test(lower)) {
+            const query = lower.match(/(?:agreg[aá]|sum[aá])\s+(?:a\s+la\s+(?:playlist|cola)\s+)?(.+)/i)?.[1]?.trim() || '';
+            return { type: 'add', query, candidates: getCandidates() };
+        }
+        if (/dale\s+play|reproduc|pon[eé]|cambi[aá]|arm[aá]|prepar[aá]|sorprend|m[aá]s energ|tranquil|parecid/.test(lower)) {
+            const query = lower.match(/(?:dale\s+play|pon(?:e|é|eme)?|reproduc(?:e|í|ime)?|quiero\s+escuchar)\s+(?:a\s+|el\s+|la\s+)?(.+)/i)?.[1]?.trim() || '';
+            const generic = /^(algo|una|un|más energía|mas energia|tranquilo|tranquila|parecido|sorprendeme)$/i.test(query);
+            return { type: 'radio', query: generic ? '' : query, candidates: getCandidates() };
+        }
         return { type: 'chat' };
+    }
+
+    function findRequestedSong(query) {
+        const needle = String(query || '').trim().toLowerCase();
+        if (!needle) return null;
+        const pool = [];
+        try { pool.push(...visibleQueue(), ...(Array.isArray(currentList) ? currentList : []), ...(Array.isArray(homeMusicVideos) ? homeMusicVideos : []), ...(Array.isArray(homeMusic) ? homeMusic : []), ...(Array.isArray(homeRecommended) ? homeRecommended : []), ...(typeof readTaste === 'function' ? readTaste().plays || [] : [])); } catch (_) {}
+        const unique = []; const seen = new Set();
+        pool.forEach(song => { const key = song?.url || `${song?.title}|${song?.artist}`; if (song?.url && !seen.has(key)) { seen.add(key); unique.push(song); } });
+        return unique.map(song => {
+            const title = String(song.title || '').toLowerCase(); const artist = String(song.artist || '').toLowerCase();
+            const haystack = `${title} ${artist}`; let score = 0;
+            if (artist === needle) score += 100;
+            if (title === needle) score += 90;
+            if (artist.includes(needle)) score += 70;
+            if (title.includes(needle)) score += 60;
+            if (haystack.includes(needle)) score += 20;
+            return { song, score };
+        }).filter(item => item.score > 0).sort((a, b) => b.score - a.score)[0]?.song || null;
+    }
+
+    async function resolveRequestedSong(intent) {
+        let song = findRequestedSong(intent.query);
+        if (!song && intent.query && typeof performSmartSearch === 'function') {
+            const results = await performSmartSearch(intent.query);
+            song = (Array.isArray(results) ? results : []).find(candidate => candidate?.resourceKind === 'youtube#video' && candidate?.url) || null;
+        }
+        return song || (intent.query ? null : intent.candidates?.[0] || null);
     }
 
     async function submit(value) {
@@ -125,22 +172,30 @@
             const intent = inferIntent(text); let responseText = '';
             if (intent.type === 'clear') { if (typeof clearQueue === 'function') clearQueue(); responseText = 'Listo. Dejé sonando la pista actual y limpié lo que seguía en la Playlist.'; }
             else if (intent.type === 'next') { if (typeof nextSong === 'function') nextSong(true); responseText = 'Vamos con la siguiente pista.'; }
-            else if ((intent.type === 'radio' || intent.type === 'add') && intent.candidates.length) {
-                if (intent.type === 'radio' && typeof startFreshRadioSession === 'function') { startFreshRadioSession(intent.candidates[0]); responseText = `Arranqué una nueva sesión con “${intent.candidates[0].title}” y voy a mantener ese clima.`; }
-                else if (typeof addToQueue === 'function') { for (const song of intent.candidates.slice(0, 3)) await addToQueue(song); responseText = `Sumé ${Math.min(3, intent.candidates.length)} pistas a tu Playlist.`; }
+            else if (intent.type === 'previous') { if (typeof prevSong === 'function') prevSong(); responseText = 'Volví a la pista anterior.'; }
+            else if (intent.type === 'seek') { if (typeof seekBy === 'function') seekBy(intent.delta); responseText = intent.delta < 0 ? `Retrocedí ${Math.abs(intent.delta)} segundos.` : `Avancé ${intent.delta} segundos.`; }
+            else if (intent.type === 'pause') { if (typeof isPlaying !== 'undefined' && isPlaying && typeof togglePlay === 'function') togglePlay(); responseText = 'Pausé la reproducción.'; }
+            else if (intent.type === 'play') { if (typeof isPlaying !== 'undefined' && !isPlaying && typeof togglePlay === 'function') togglePlay(); responseText = 'Reanudé la reproducción.'; }
+            else if (intent.type === 'volume') { if (typeof setVolume === 'function' && intent.value !== null) setVolume(intent.value); else if (typeof adjustVolume === 'function' && intent.delta) adjustVolume(intent.delta); responseText = intent.value !== null ? `Volumen al ${Math.round(intent.value * 100)}%.` : intent.delta > 0 ? 'Subí el volumen.' : 'Bajé el volumen.'; }
+            else if (intent.type === 'shuffle') { if (typeof toggleShuffle === 'function') toggleShuffle(); responseText = typeof shuffleMode !== 'undefined' && shuffleMode ? 'Activé el modo aleatorio.' : 'Desactivé el modo aleatorio.'; }
+            else if (intent.type === 'remove') { const current = currentSong(); if (current?._qid && typeof removeFromQueue === 'function') { const qid = current._qid; if (typeof nextSong === 'function' && (Array.isArray(queue) ? queue.length : 0) > 1) nextSong(true); removeFromQueue(qid); responseText = `Saqué “${current.title || 'la pista actual'}” de la Playlist.`; } else responseText = 'No encontré una pista para sacar.'; }
+            else if (intent.type === 'history') { const song = findRequestedSong(intent.query) || (typeof readTaste === 'function' ? readTaste().plays?.[0] : null); if (song && typeof startFreshRadioSession === 'function') { startFreshRadioSession(song, song.sourceIndex ?? 0); responseText = `Reproduciendo desde tu historial: “${song.title}”.`; } else responseText = 'No encontré reproducciones en tu historial.'; }
+            else if (intent.type === 'radio' || (intent.type === 'add' && intent.candidates.length)) {
+                if (intent.type === 'radio' && typeof startFreshRadioSession === 'function') { const song = await resolveRequestedSong(intent); if (song) { startFreshRadioSession(song, song.sourceIndex ?? 0); responseText = `Puse “${song.title}”${song.artist ? ` de ${song.artist}` : ''}.`; } else responseText = `No encontré una pista concreta para “${intent.query}”.`; }
+                else if (typeof addToQueue === 'function') { const song = intent.query ? await resolveRequestedSong(intent) : null; if (song) { await addToQueue(song); responseText = `Sumé “${song.title}” a tu Playlist.`; } else { for (const candidate of intent.candidates.slice(0, 3)) await addToQueue(candidate); responseText = `Sumé ${Math.min(3, intent.candidates.length)} pistas a tu Playlist.`; } }
             } else if (intent.type === 'chat') {
                 const current = currentSong();
-                responseText = localConversation(text, current);
-                addMessage('dj', responseText);
-                // La respuesta local aparece primero. La IA puede reemplazarla, pero nunca bloquea al usuario.
+                addMessage('dj', '…');
+                // Mientras la IA responde se muestra solo un estado de espera, no una respuesta prefabricada.
                 try {
                     const controller = new AbortController();
                     const timeout = setTimeout(() => controller.abort(), 30000);
                     const response = await fetch('/api/dj', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal, body: JSON.stringify({ message: text, context: { current: current ? { title: current.title, artist: current.artist } : null, queueSize: visibleQueue().length } }) });
                     clearTimeout(timeout);
                     const data = await response.json();
-                    if ((data.mode === 'cloud' || data.mode === 'gemini') && data.message) replaceLastDjMessage(data.message);
-                } catch (_) {}
+                    if (data.message) replaceLastDjMessage(data.message);
+                    else replaceLastDjMessage(localConversation(text, current));
+                } catch (_) { replaceLastDjMessage(localConversation(text, current)); }
                 responseText = '';
             } else responseText = 'Todavía no encontré candidatos nuevos. Probá con una búsqueda más concreta.';
             if (responseText) addMessage('dj', responseText);
