@@ -1163,22 +1163,22 @@ async function executeNowarfyRemoteCommand(command) {
         const song = command.song || command.value;
         const startIndex = Number(command.startIndex) || 0;
         if (!song?.url) return;
-        
-        // Agregar la canción a la cola si no está
-        const k = songKey(song);
-        let idx = queue.findIndex(s => songKey(s) === k);
-        if (idx < 0) {
-            const q = withQid(song);
-            queueSeenKeys.add(k);
-            queue.push(q);
-            idx = queue.length - 1;
+
+        // Reproducir desde otro dispositivo tiene la misma semántica que una
+        // selección directa: empieza una radio nueva y no conserva canciones
+        // antiguas de la cola local. Las acciones explícitas de agregar a la
+        // cola siguen usando el comando `addToQueue`.
+        const playSong = { ...song, _qid: undefined };
+        if (typeof startFreshRadioSession === 'function') {
+            startFreshRadioSession(playSong, startIndex);
+        } else {
+            setRadioQueueMode();
+            queue = [withQid(playSong)];
+            queueSeenKeys = new Set([songKey(queue[0])]);
             persistQueue();
             renderQueue();
+            playQueueAt(0, { sourceIdx: startIndex, resumeSession: { wasPlaying: true } });
         }
-        
-        // Reproducir desde el índice especificado (para soporte de playlists)
-        const playIdx = Math.max(0, Math.min(idx + startIndex, queue.length - 1));
-        playQueueAt(playIdx, { sourceIdx: playIdx, resumeSession: { wasPlaying: true } });
         nowarfyWatchRemotePlayback(0);
         await publishNowarfyRemoteState();
         return;

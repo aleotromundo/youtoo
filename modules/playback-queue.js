@@ -211,6 +211,27 @@ function advanceShuffledPlaylist(targetQid, options = {}) {
     return false;
 }
 
+function startFreshRadioSession(song, sourceIdx = 0) {
+    if (!song?.url) return false;
+    setRadioQueueMode();
+    queuePlaylistContext = null;
+    hiddenPlayingQid = null;
+    queueRound = 0;
+    const q = withQid(song);
+    queue = [q];
+    queueSeenKeys = new Set([songKey(q)]);
+    currentIndex = 0;
+    currentPlayingQid = q._qid;
+    currentSourceIdx = sourceIdx ?? null;
+    persistQueueMode();
+    persistQueue();
+    renderQueue();
+    playQueueAt(0, { sourceIdx, focusVideo: true });
+    void reserveDiscoveredCandidates([song], { context: 'radio', seed: song, queryContext: 'manual-restart' });
+    if (continuousPlayback) void growQueueIfNeeded(true);
+    return true;
+}
+
 async function selectSong(song, sourceIdx) {
     // Si estamos en modo control remoto (no somos el reproductor), enviar comando al dispositivo activo
     if (nowarfyAuthUser && nowarfyRemoteSession && !nowarfyRemoteIsPlayer) {
@@ -218,50 +239,14 @@ async function selectSong(song, sourceIdx) {
         return;
     }
 
-    const currentQueueIndex = queue.findIndex(item => item._qid === currentPlayingQid);
-    if (currentQueueIndex >= 0 && queue.length > 0) {
-        const existingIndex = queue.findIndex(item => String(item.url) === String(song?.url) && item.type === song?.type);
-        if (existingIndex === currentQueueIndex) {
-            playQueueAt(currentQueueIndex, { sourceIdx, focusVideo: true });
-            return;
-        }
-
-        const nextSong = existingIndex >= 0 ? queue.splice(existingIndex, 1)[0] : withQid(song);
-        const adjustedCurrentIndex = existingIndex >= 0 && existingIndex < currentQueueIndex
-            ? currentQueueIndex - 1
-            : currentQueueIndex;
-        const insertIndex = adjustedCurrentIndex + 1;
-        queue.splice(insertIndex, 0, nextSong);
-        queueSeenKeys.add(songKey(nextSong));
-
-        // Una selección externa rompe la playlist nativa de YouTube solo a nivel
-        // del reproductor; la cola materializada conserva lo que venía después.
-        if (queuePlaybackMode === 'prebuilt_playlist' && queuePlaylistContext) {
-            queuePlaylistContext.nativePlayback = false;
-            persistQueueMode();
-        }
-        persistQueue();
-        renderQueue();
-        playQueueAt(insertIndex, { sourceIdx, focusVideo: true });
-        void reserveDiscoveredCandidates([song], { context: 'queue', seed: song, queryContext: 'manual-next' });
-        if (queuePlaybackMode === 'radio') void growQueueIfNeeded(true);
+    if (queue.length > 0 || currentPlayingQid != null) {
+        startFreshRadioSession(song, sourceIdx);
         return;
     }
     
     const infinite = await askInfinitePlayback(song);
     setContinuousMode(infinite);
-    setRadioQueueMode();
-    const q = withQid(song);
-    queue = [q];
-    queueSeenKeys = new Set([songKey(q)]);
-    queueRound = 0;
-    persistQueue();
-    renderQueue();
-    // focusVideo: al tocar una tarjeta llevamos la vista al escenario.
-    // En móvil el grid queda debajo y el video se abría fuera de pantalla.
-    playQueueAt(0, { sourceIdx, focusVideo: true });
-    void reserveDiscoveredCandidates([song], { context: 'radio', seed: song });
-    if (infinite) growQueueIfNeeded(true);
+    startFreshRadioSession(song, sourceIdx);
 }
 
 // Pregunta al elegir una pista: solo esa, o reproducción infinita (agrega más canciones).
