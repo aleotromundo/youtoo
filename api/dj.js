@@ -1,4 +1,4 @@
-let cachedGeminiModelPromise = null;
+let cachedGeminiModelsPromise = null;
 
 function clean(value, max = 240) {
   return String(value || '').replace(/[\u0000-\u001f<>]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -28,49 +28,55 @@ function modelRank(model) {
   if (/flash/.test(id)) score += 100;
   if (/gemini/.test(id)) score += 20;
   if (/pro/.test(id)) score += 10;
-  if (/preview|experimental|exp/.test(id)) score -= 5;
+  if (/preview|experimental|exp/.test(id)) score -= 100;
   const version = id.match(/gemini-(\d+(?:\.\d+)?)/)?.[1] || '0';
   score += Number(version) || 0;
   return score;
 }
 
-async function chooseGeminiModel(apiKey) {
+async function chooseGeminiModels(apiKey) {
   const configured = normalizeGeminiModel(process.env.GEMINI_MODEL);
-  if (configured) return configured;
-  if (!cachedGeminiModelPromise) {
-    cachedGeminiModelPromise = fetch(`https://generativelanguage.googleapis.com/v1beta/models?pageSize=100&key=${encodeURIComponent(apiKey)}`)
+  if (configured) return [configured];
+  if (!cachedGeminiModelsPromise) {
+    cachedGeminiModelsPromise = fetch(`https://generativelanguage.googleapis.com/v1beta/models?pageSize=100&key=${encodeURIComponent(apiKey)}`)
       .then(async response => {
         if (!response.ok) throw new Error('gemini_model_list_failed');
         const data = await response.json();
         const selected = (data.models || []).map(model => ({ model, score: modelRank(model) }))
           .filter(item => item.score >= 0)
-          .sort((a, b) => b.score - a.score)[0]?.model;
-        const baseModelId = normalizeGeminiModel(selected?.baseModelId || selected?.name);
-        if (!baseModelId) throw new Error('gemini_no_text_model');
-        return baseModelId;
+          .sort((a, b) => b.score - a.score)
+          .map(item => normalizeGeminiModel(item.model?.baseModelId || item.model?.name))
+          .filter(Boolean)
+          .filter((model, index, list) => list.indexOf(model) === index)
+          .slice(0, 5);
+        if (!selected.length) throw new Error('gemini_no_text_model');
+        return selected;
       })
-      .catch(error => { cachedGeminiModelPromise = null; throw error; });
+      .catch(error => { cachedGeminiModelsPromise = null; throw error; });
   }
-  return cachedGeminiModelPromise;
+  return cachedGeminiModelsPromise;
 }
 
 async function geminiReply(message, context) {
   const apiKey = String(process.env.GEMINI_API_KEY || '').trim();
   if (!apiKey) return null;
-  const model = await chooseGeminiModel(apiKey);
-  const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      systemInstruction: { parts: [{ text: 'Sos YouToo DJ, un DJ breve, cálido y claro. Respondé en español rioplatense. Podés conversar sobre música, pero no inventes letras ni afirmes que ejecutaste acciones. La interfaz controla la cola con acciones validadas aparte. Respondé en una o dos frases.' }] },
-      contents: [{ role: 'user', parts: [{ text: JSON.stringify({ message: clean(message), context: context || {} }) }] }],
-      generationConfig: { maxOutputTokens: 220, temperature: 0.7 }
-    })
-  });
-  if (!response.ok) return null;
-  const data = await response.json();
-  const text = (data?.candidates?.[0]?.content?.parts || []).map(part => part?.text || '').join(' ');
-  return clean(text, 420) || null;
+  const models = await chooseGeminiModels(apiKey);
+  for (const model of models) {
+    const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        systemInstruction: { parts: [{ text: 'Sos YouToo DJ, un DJ breve, cálido y claro. Respondé en español rioplatense. Podés conversar sobre música, pero no inventes letras ni afirmes que ejecutaste acciones. La interfaz controla la cola con acciones validadas aparte. Respondé en una o dos frases.' }] },
+        contents: [{ role: 'user', parts: [{ text: JSON.stringify({ message: clean(message), context: context || {} }) }] }],
+        generationConfig: { maxOutputTokens: 220, temperature: 0.7 }
+      })
+    });
+    if (!response.ok) continue;
+    const data = await response.json();
+    const text = (data?.candidates?.[0]?.content?.parts || []).map(part => part?.text || '').join(' ');
+    if (text.trim()) return clean(text, 420);
+  }
+  return null;
 }
 
 async function openAiReply(message, context) {
