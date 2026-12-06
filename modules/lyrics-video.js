@@ -159,7 +159,7 @@ function renderLyricsPanel(data, song) {
         ? 'Fuente alternativa consultada por artista y título; no informa duración para comprobar la versión.'
         : 'Coincidencia corroborada por metadatos disponibles y la fuente pública.';
     sourceLink.href = data.track.sourceUrl || 'https://lrclib.net/';
-    if (videoStageMinimized) showMobileLyricsDock();
+    showMobileLyricsDock();
     return true;
 }
 
@@ -681,6 +681,7 @@ function onYTStateChange(event) {
         ytStartupTimer = null;
         playbackStoppedByUser = false;
         isPlaying = true;
+        showMobileLyricsDock();
         startSilentLoop();
         setTrackLoading(false);
         if (!progressInterval) startProgress(ytPlayer);
@@ -797,6 +798,7 @@ function togglePlay() {
             }
         }
     }
+    showMobileLyricsDock();
     updateIcon();
     updatePlaybackState();
 }
