@@ -309,10 +309,12 @@
                                     <button type="button" class="lyrics-toggle" id="lyricsToggleBtn" onclick="toggleLyricsPanel()" aria-expanded="false" hidden><i class="fas fa-music"></i> Ver letra</button>
                                 </div>
                                 <p class="video-stage-description" id="videoStageDescription"></p>
+                                <div id="lyricsPanelHome">
                                 <section class="lyrics-panel" id="lyricsPanel" aria-label="Letra de la canción" hidden>
                                     <div class="lyrics-toolbar">
                                         <span class="lyrics-toolbar-status" id="lyricsToolbarStatus">Letra verificada</span>
                                         <div class="lyrics-toolbar-controls">
+                                            <button type="button" class="lyrics-translate-btn" id="lyricsTranslateBtn" onclick="toggleLyricsTranslation()" aria-label="Traducir letra al español" title="Traducir al español"><span aria-hidden="true">🇪🇸</span><span class="lyrics-translate-copy">Traducir</span></button>
                                             <button type="button" class="lyrics-zoom-btn" onclick="changeLyricsZoom(-0.1)" aria-label="Reducir tamaño de letra" title="Reducir tamaño"><i class="fas fa-minus"></i></button>
                                             <span class="lyrics-zoom-value" id="lyricsZoomValue">100%</span>
                                             <button type="button" class="lyrics-zoom-btn" onclick="changeLyricsZoom(0.1)" aria-label="Aumentar tamaño de letra" title="Aumentar tamaño"><i class="fas fa-plus"></i></button>
@@ -322,6 +324,7 @@
                                     <div class="lyrics-scroll" id="lyricsScroll" tabindex="0"><pre class="lyrics-content" id="lyricsContent"></pre></div>
                                     <div class="lyrics-source"><span id="lyricsSourceLabel">Coincidencia corroborada por artista, título y duración.</span><a id="lyricsSourceLink" href="https://lrclib.net/" target="_blank" rel="noopener noreferrer">Fuente</a></div>
                                 </section>
+                                </div>
                             </div>
                         </div>
                         <div>
@@ -372,6 +375,7 @@
                 <button type="button" class="track-name" id="currTitle" onclick="openCurrentCollection()" title="Abrir álbum o lista actual">Selecciona una canción</button>
                 <button type="button" class="artist-name" id="currArtist" onclick="openCurrentArtist()" title="Abrir artista">...</button>
             </div>
+            <button type="button" class="player-lyrics-btn" id="playerLyricsBtn" onclick="toggleLyricsPanel(true)" aria-expanded="false" aria-label="Ver letra de la canción" title="Ver letra" hidden><i class="fas fa-music" aria-hidden="true"></i><span>Letra</span></button>
             <i class="far fa-heart fav-btn" id="favBtn" onclick="toggleFavorite()" title="Favorito"></i>
         </div>
         <div class="player-center">
@@ -525,6 +529,12 @@
         </div>
     </div>
 
+    <div class="lyrics-overlay" id="lyricsOverlay" role="dialog" aria-modal="true" aria-labelledby="lyricsOverlayTitle" hidden>
+        <div class="lyrics-overlay-dialog">
+            <div class="lyrics-overlay-heading"><strong id="lyricsOverlayTitle">Letra de la canción</strong><button type="button" class="lyrics-overlay-close" onclick="toggleLyricsPanel()" aria-label="Cerrar letras"><i class="fas fa-xmark"></i></button></div>
+            <div id="lyricsOverlayPanelHost"></div>
+        </div>
+    </div>
     <audio id="audio-element" preload="metadata"></audio>
     <audio id="audio-element-next" preload="metadata" aria-hidden="true"></audio>
     <audio id="silent-audio-loop" loop preload="auto" src="assets/nowarfy-audio-anchor.wav" aria-hidden="true"></audio>

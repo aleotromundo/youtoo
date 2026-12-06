@@ -13,6 +13,10 @@ function lyricsTextKey(value) {
         .trim();
 }
 
+let lyricsTranslationMode = false;
+let lyricsTranslationLoading = false;
+let lyricsTranslationToken = 0;
+
 function lyricsArtistName(song) {
     return normalizeSourceText(song?.artist || song?.channelTitle || '')
         .replace(/\b(official|music|channel|canal)\b/gi, ' ')
@@ -44,7 +48,7 @@ function lyricsSongKey(song) {
 }
 
 function lyricsEligibleSong(song) {
-    if (!song || song.isPlaylist || !['yt', 'mp3'].includes(song.type)) return false;
+    if (!song || song.isPlaylist || !['yt', 'mp3', 'freevideo'].includes(song.type)) return false;
     const artist = lyricsArtistName(song);
     const title = lyricsTrackTitle(song);
     if (!artist || !title || /^(youtube|canal|unknown|nowarfy)$/i.test(artist)) return false;
@@ -86,6 +90,7 @@ function plainLyricsFromRecord(track) {
 
 function resetLyricsPanel() {
     lyricsRequestToken += 1;
+    lyricsTranslationToken += 1;
     lyricsLoadingKey = '';
     currentLyrics = null;
     lyricsZoom = 1;
@@ -95,12 +100,22 @@ function resetLyricsPanel() {
     const status = document.getElementById('lyricsToolbarStatus');
     const source = document.getElementById('lyricsSourceLabel');
     const zoomValue = document.getElementById('lyricsZoomValue');
+    const playerButton = document.getElementById('playerLyricsBtn');
+    const overlay = document.getElementById('lyricsOverlay');
+    const home = document.getElementById('lyricsPanelHome');
+    const translateButton = document.getElementById('lyricsTranslateBtn');
+    if (overlay) overlay.hidden = true;
+    if (panel && home && panel.parentElement !== home) home.appendChild(panel);
     if (button) { button.hidden = true; button.setAttribute('aria-expanded', 'false'); button.innerHTML = '<i class="fas fa-music"></i> Ver letra'; }
+    if (playerButton) { playerButton.hidden = true; playerButton.setAttribute('aria-expanded', 'false'); }
     if (panel) panel.hidden = true;
     if (content) { content.textContent = ''; content.style.fontSize = ''; }
     if (status) status.textContent = 'Letra verificada';
     if (source) source.textContent = 'Coincidencia corroborada por metadatos disponibles y la fuente pública.';
     if (zoomValue) zoomValue.textContent = '100%';
+    lyricsTranslationMode = false;
+    lyricsTranslationLoading = false;
+    if (translateButton) { translateButton.disabled = false; translateButton.innerHTML = '<span aria-hidden="true">🇪🇸</span><span class="lyrics-translate-copy">Traducir</span>'; }
 }
 
 function renderLyricsPanel(data, song) {
@@ -111,14 +126,19 @@ function renderLyricsPanel(data, song) {
     const content = document.getElementById('lyricsContent');
     const source = document.getElementById('lyricsSourceLabel');
     const sourceLink = document.getElementById('lyricsSourceLink');
+    const playerButton = document.getElementById('playerLyricsBtn');
     if (!button || !status || !content || !source || !sourceLink) return false;
     currentLyrics = { ...data, resourceId: song.url };
+    lyricsTranslationMode = false;
     content.textContent = text;
     button.hidden = false;
+    if (playerButton) playerButton.hidden = false;
     button.setAttribute('aria-expanded', 'false');
     button.innerHTML = '<i class="fas fa-music"></i> Ver letra';
-    status.textContent = `Letra verificada · ${data.track.source || 'fuente pública'}`;
-    source.textContent = 'Coincidencia corroborada por metadatos disponibles y la fuente pública.';
+    status.textContent = data.track.source === 'lyrics.ovh' ? 'Letra encontrada · lyrics.ovh' : `Letra verificada · ${data.track.source || 'fuente pública'}`;
+    source.textContent = data.track.source === 'lyrics.ovh'
+        ? 'Fuente alternativa consultada por artista y título; no informa duración para comprobar la versión.'
+        : 'Coincidencia corroborada por metadatos disponibles y la fuente pública.';
     sourceLink.href = data.track.sourceUrl || 'https://lrclib.net/';
     return true;
 }
@@ -147,15 +167,91 @@ async function loadVerifiedLyrics(song) {
     }
 }
 
-function toggleLyricsPanel() {
+function toggleLyricsPanel(forceOverlay = false) {
     const button = document.getElementById('lyricsToggleBtn');
+    const playerButton = document.getElementById('playerLyricsBtn');
     const panel = document.getElementById('lyricsPanel');
     if (!button || button.hidden || !panel || !currentLyrics) return;
     const show = panel.hidden;
+    const song = currentQueueSong();
+    const overlay = document.getElementById('lyricsOverlay');
+    const overlayHost = document.getElementById('lyricsOverlayPanelHost');
+    const home = document.getElementById('lyricsPanelHome');
+    const useOverlay = forceOverlay || !isVisualVideo(song);
+    if (show && useOverlay && overlay && overlayHost) {
+        overlayHost.appendChild(panel);
+        overlay.hidden = false;
+    } else if (!show && overlay) {
+        overlay.hidden = true;
+        if (home && panel.parentElement !== home) home.appendChild(panel);
+    }
     panel.hidden = !show;
     button.setAttribute('aria-expanded', String(show));
     button.innerHTML = show ? '<i class="fas fa-eye-slash"></i> Ocultar letra' : '<i class="fas fa-music"></i> Ver letra';
+    if (playerButton) playerButton.setAttribute('aria-expanded', String(show));
     if (show) document.getElementById('lyricsScroll')?.focus?.({ preventScroll: true });
+}
+
+function updateLyricsTranslationButton() {
+    const button = document.getElementById('lyricsTranslateBtn');
+    if (!button) return;
+    const copy = button.querySelector('.lyrics-translate-copy');
+    button.disabled = lyricsTranslationLoading;
+    button.setAttribute('aria-label', lyricsTranslationLoading ? 'Traduciendo letra al español' : (lyricsTranslationMode ? 'Mostrar letra original' : 'Traducir letra al español'));
+    button.title = lyricsTranslationLoading ? 'Traduciendo…' : (lyricsTranslationMode ? 'Mostrar letra original' : 'Traducir al español');
+    if (copy) copy.textContent = lyricsTranslationLoading ? 'Traduciendo…' : (lyricsTranslationMode ? 'Original' : 'Traducir');
+}
+
+async function toggleLyricsTranslation() {
+    if (!currentLyrics || lyricsTranslationLoading) return;
+    const content = document.getElementById('lyricsContent');
+    const status = document.getElementById('lyricsToolbarStatus');
+    const source = document.getElementById('lyricsSourceLabel');
+    if (!content) return;
+    if (currentLyrics.translatedText) {
+        lyricsTranslationMode = !lyricsTranslationMode;
+        content.textContent = lyricsTranslationMode ? currentLyrics.translatedText : plainLyricsFromRecord(currentLyrics.track);
+        if (status) status.textContent = lyricsTranslationMode ? 'Traducción automática al español' : (currentLyrics.track.source === 'lyrics.ovh' ? 'Letra encontrada · lyrics.ovh' : `Letra verificada · ${currentLyrics.track.source || 'fuente pública'}`);
+        if (source) source.textContent = lyricsTranslationMode
+            ? 'Traducción generada con el proveedor de IA configurado en YouToo.'
+            : (currentLyrics.track.source === 'lyrics.ovh' ? 'Fuente alternativa consultada por artista y título; no informa duración para comprobar la versión.' : 'Coincidencia corroborada por metadatos disponibles y la fuente pública.');
+        updateLyricsTranslationButton();
+        return;
+    }
+    const originalText = plainLyricsFromRecord(currentLyrics.track);
+    const resourceId = currentLyrics.resourceId;
+    const token = lyricsRequestToken;
+    const translationToken = ++lyricsTranslationToken;
+    lyricsTranslationLoading = true;
+    updateLyricsTranslationButton();
+    if (status) status.textContent = 'Traduciendo al español…';
+    try {
+        const response = await fetch('/api/translate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+            body: JSON.stringify({ text: originalText, targetLanguage: 'es' })
+        });
+        const data = await response.json().catch(() => null);
+        if (!response.ok || !data?.translatedText) throw new Error(data?.error?.message || 'No se pudo traducir la letra');
+        if (token !== lyricsRequestToken || translationToken !== lyricsTranslationToken || currentLyrics?.resourceId !== resourceId) return;
+        currentLyrics.translatedText = String(data.translatedText).trim();
+        lyricsTranslationMode = true;
+        content.textContent = currentLyrics.translatedText;
+        if (status) status.textContent = 'Traducción automática al español';
+        if (source) source.textContent = 'Traducción generada con el proveedor de IA configurado en YouToo.';
+        const song = currentQueueSong();
+        if (song) writeLyricsCache(lyricsSongKey(song), { data: currentLyrics });
+    } catch (error) {
+        if (token === lyricsRequestToken && translationToken === lyricsTranslationToken && currentLyrics?.resourceId === resourceId) {
+            if (status) status.textContent = currentLyrics.track.source === 'lyrics.ovh' ? 'Letra encontrada · lyrics.ovh' : `Letra verificada · ${currentLyrics.track.source || 'fuente pública'}`;
+            showToast(error?.message || 'No se pudo traducir la letra', 'fa-language');
+        }
+    } finally {
+        if (translationToken === lyricsTranslationToken) {
+            lyricsTranslationLoading = false;
+            updateLyricsTranslationButton();
+        }
+    }
 }
 
 function applyLyricsZoom() {

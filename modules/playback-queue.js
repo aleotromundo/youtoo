@@ -782,6 +782,7 @@ function playQueueAt(idx, options = {}) {
     restoreVideoMinimizedAfterReady = !!(resumeSession && song.type === 'yt' && options.restoreMinimized);
     if (!resumeSession) clearVideoResumeSession();
     updateNowPlaying(song);
+    void loadVerifiedLyrics(song);
     rememberPlay(song);
     void reserveMarkUsed(song);
     mediaTransitionInProgress = true;

@@ -572,6 +572,32 @@ html { scroll-behavior: smooth; }
 
         .lyrics-toggle[hidden] { display: none; }
 
+        .player-lyrics-btn { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; margin-left: 8px; padding: 6px 8px; border: 1px solid rgba(94,234,212,.3); border-radius: 9px; color: #dffff8; background: rgba(94,234,212,.08); font: 800 .65rem 'Manrope', sans-serif; cursor: pointer; }
+
+        .player-lyrics-btn:hover, .player-lyrics-btn[aria-expanded="true"] { color: #071016; border-color: #5eead4; background: #5eead4; }
+
+        .player-lyrics-btn[hidden] { display: none; }
+
+        .lyrics-overlay { position: fixed; z-index: 10020; inset: 0; display: grid; place-items: center; padding: 18px; background: rgba(4,5,14,.78); backdrop-filter: blur(8px); }
+
+        .lyrics-overlay[hidden] { display: none; }
+
+        .lyrics-overlay-dialog { width: min(720px, 100%); max-height: min(82vh, 760px); overflow: auto; border: 1px solid rgba(94,234,212,.28); border-radius: 17px; background: #111322; box-shadow: 0 24px 70px rgba(0,0,0,.55); }
+
+        .lyrics-overlay-heading { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 15px; color: #f5f3ff; border-bottom: 1px solid rgba(190,188,255,.12); background: rgba(17,19,34,.97); }
+
+        .lyrics-overlay-close { display: grid; width: 34px; height: 34px; place-items: center; border: 1px solid rgba(190,188,255,.2); border-radius: 9px; color: #f5f3ff; background: rgba(255,255,255,.06); cursor: pointer; }
+
+        .lyrics-overlay-close:hover { border-color: #5eead4; color: #5eead4; }
+
+        .lyrics-overlay .lyrics-panel { margin: 0; border: 0; border-radius: 0; }
+
+        .lyrics-translate-btn { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 27px; padding: 0 8px; border: 1px solid rgba(94,234,212,.3); border-radius: 7px; color: #dffff8; background: rgba(94,234,212,.08); font: 800 .62rem 'Manrope', sans-serif; white-space: nowrap; cursor: pointer; }
+
+        .lyrics-translate-btn:hover:not(:disabled) { border-color: #5eead4; color: #071016; background: #5eead4; }
+
+        .lyrics-translate-btn:disabled { opacity: .55; cursor: wait; }
+
         .lyrics-panel { margin-top: 10px; overflow: hidden; border: 1px solid rgba(94,234,212,.2); border-radius: 13px; background: rgba(6,8,17,.4); }
 
         .lyrics-panel[hidden] { display: none; }
@@ -595,6 +621,13 @@ html { scroll-behavior: smooth; }
         .lyrics-source { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 18px 11px; border-top: 1px solid rgba(190,188,255,.1); color: #7f819d; font-size: .6rem; line-height: 1.35; }
 
         .lyrics-source a { color: #8deee1; text-decoration: underline; text-underline-offset: 2px; }
+
+        @media (max-width: 560px) {
+            .player-lyrics-btn { gap: 0; min-width: 32px; justify-content: center; padding: 7px; }
+            .player-lyrics-btn span { display: none; }
+            .lyrics-overlay { align-items: end; padding: 0; }
+            .lyrics-overlay-dialog { width: 100%; max-height: 88dvh; border-radius: 17px 17px 0 0; }
+        }
 
         #videoStageToggleBtn .video-stage-toggle-copy { display: none; }
 

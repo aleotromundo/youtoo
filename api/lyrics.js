@@ -247,6 +247,28 @@ async function fetchLrclib(url) {
   return { kind: 'ok', response, data };
 }
 
+async function fetchLyricsOvh(requested) {
+  const url = `https://api.lyrics.ovh/v1/${encodeURIComponent(requested.artist)}/${encodeURIComponent(requested.title)}`;
+  const response = await fetch(url, { headers: { Accept: 'application/json', 'User-Agent': APP_USER_AGENT }, signal: AbortSignal.timeout(9000) });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) return null;
+  const plainLyrics = String(data?.lyrics || '').trim();
+  if (!plainLyrics || plainLyrics.length > 16000) return null;
+  return {
+    found: true,
+    verified: true,
+    verification: { artist: true, title: true, duration: null, durationExact: null, confidence: 0.9, matchMethod: 'lyrics_ovh_artist_title', titleQuery: requested.title, artistQuery: requested.artist },
+    track: { id: null, title: requested.title, artist: requested.artist, album: '', duration: null, plainLyrics, syncedLyrics: '', source: 'lyrics.ovh', sourceUrl: 'https://lyrics.ovh/' }
+  };
+}
+
+async function sendLyricsOvhFallback(res, requested) {
+  const fallback = await fetchLyricsOvh(requested).catch(() => null);
+  if (!fallback) return null;
+  compactCache(res, true);
+  return res.status(200).json(fallback);
+}
+
 function sendUpstreamError(res, result) {
   const status = Number(result?.response?.status || 502) === 429 ? 429 : 502;
   res.setHeader('Retry-After', result?.response?.headers?.get?.('retry-after') || '30');
@@ -357,7 +379,10 @@ export default async function handler(req, res) {
     const pairs = buildQueryPairs(requested);
     for (const pair of pairs) {
       const result = await fetchLrclib(getQueryUrl(pair, requested));
-      if (result.kind === 'upstream_error') return sendUpstreamError(res, result);
+      if (result.kind === 'upstream_error') {
+        const fallbackResponse = await sendLyricsOvhFallback(res, requested);
+        return fallbackResponse || sendUpstreamError(res, result);
+      }
       if (result.kind !== 'ok') continue;
       const scored = scoreRecord(responseRecord(result.data), requested, 'exact_get', pair);
       if (scored) candidates.push(scored);
@@ -371,7 +396,10 @@ export default async function handler(req, res) {
 
     for (const query of buildSearchQueries(requested)) {
       const result = await fetchLrclib(getSearchUrl(query));
-      if (result.kind === 'upstream_error') return sendUpstreamError(res, result);
+      if (result.kind === 'upstream_error') {
+        const fallbackResponse = await sendLyricsOvhFallback(res, requested);
+        return fallbackResponse || sendUpstreamError(res, result);
+      }
       if (result.kind !== 'ok') continue;
       for (const record of searchRecords(result.data)) {
         const scored = scoreRecord(record, requested, 'search_fallback', { q: query });
@@ -382,6 +410,11 @@ export default async function handler(req, res) {
         compactCache(res, true);
         return res.status(200).json(formatResponse(selection.candidate));
       }
+    }
+
+    if (selection.status !== 'accepted') {
+      const fallbackResponse = await sendLyricsOvhFallback(res, requested);
+      if (fallbackResponse) return fallbackResponse;
     }
 
     compactCache(res, false);
