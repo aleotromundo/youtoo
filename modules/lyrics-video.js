@@ -16,6 +16,20 @@ function lyricsTextKey(value) {
 let lyricsTranslationMode = false;
 let lyricsTranslationLoading = false;
 let lyricsTranslationToken = 0;
+let lyricsMobileDockDismissed = false;
+
+function isMobileLyricsDock() {
+    return typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 768px)').matches;
+}
+
+function showMobileLyricsDock() {
+    if (!isMobileLyricsDock() || !currentLyrics || !isPlaying || !isVisualVideo(currentQueueSong()) || lyricsMobileDockDismissed) return;
+    const overlay = document.getElementById('lyricsOverlay');
+    const panel = document.getElementById('lyricsPanel');
+    if (!overlay || !overlay.hidden) return;
+    if (panel && !panel.hidden) panel.hidden = true;
+    toggleLyricsPanel(true, { mobileDock: true });
+}
 
 function lyricsArtistName(song) {
     return normalizeSourceText(song?.artist || song?.channelTitle || '')
@@ -104,7 +118,12 @@ function resetLyricsPanel() {
     const overlay = document.getElementById('lyricsOverlay');
     const home = document.getElementById('lyricsPanelHome');
     const translateButton = document.getElementById('lyricsTranslateBtn');
+    lyricsMobileDockDismissed = false;
     if (overlay) overlay.hidden = true;
+    if (overlay) {
+        overlay.classList.remove('lyrics-overlay-mobile-dock');
+        overlay.setAttribute('aria-modal', 'true');
+    }
     if (panel && home && panel.parentElement !== home) home.appendChild(panel);
     if (button) { button.hidden = true; button.setAttribute('aria-expanded', 'false'); button.innerHTML = '<i class="fas fa-music"></i> Ver letra'; }
     if (playerButton) { playerButton.hidden = true; playerButton.setAttribute('aria-expanded', 'false'); }
@@ -140,6 +159,7 @@ function renderLyricsPanel(data, song) {
         ? 'Fuente alternativa consultada por artista y título; no informa duración para comprobar la versión.'
         : 'Coincidencia corroborada por metadatos disponibles y la fuente pública.';
     sourceLink.href = data.track.sourceUrl || 'https://lrclib.net/';
+    if (videoStageMinimized) showMobileLyricsDock();
     return true;
 }
 
@@ -167,7 +187,7 @@ async function loadVerifiedLyrics(song) {
     }
 }
 
-function toggleLyricsPanel(forceOverlay = false) {
+function toggleLyricsPanel(forceOverlay = false, options = {}) {
     const button = document.getElementById('lyricsToggleBtn');
     const playerButton = document.getElementById('playerLyricsBtn');
     const panel = document.getElementById('lyricsPanel');
@@ -178,18 +198,23 @@ function toggleLyricsPanel(forceOverlay = false) {
     const overlayHost = document.getElementById('lyricsOverlayPanelHost');
     const home = document.getElementById('lyricsPanelHome');
     const useOverlay = forceOverlay || !isVisualVideo(song);
+    if (!show && overlay?.classList.contains('lyrics-overlay-mobile-dock')) lyricsMobileDockDismissed = true;
     if (show && useOverlay && overlay && overlayHost) {
         overlayHost.appendChild(panel);
         overlay.hidden = false;
+        overlay.classList.toggle('lyrics-overlay-mobile-dock', Boolean(options.mobileDock));
+        if (options.mobileDock) overlay.setAttribute('aria-modal', 'false');
     } else if (!show && overlay) {
         overlay.hidden = true;
+        overlay.classList.remove('lyrics-overlay-mobile-dock');
+        overlay.setAttribute('aria-modal', 'true');
         if (home && panel.parentElement !== home) home.appendChild(panel);
     }
     panel.hidden = !show;
     button.setAttribute('aria-expanded', String(show));
     button.innerHTML = show ? '<i class="fas fa-eye-slash"></i> Ocultar letra' : '<i class="fas fa-music"></i> Ver letra';
     if (playerButton) playerButton.setAttribute('aria-expanded', String(show));
-    if (show) document.getElementById('lyricsScroll')?.focus?.({ preventScroll: true });
+    if (show && !options.mobileDock) document.getElementById('lyricsScroll')?.focus?.({ preventScroll: true });
 }
 
 function updateLyricsTranslationButton() {
@@ -348,6 +373,7 @@ function setVideoStageMinimized(minimized, options = {}) {
     if (videoStageMinimized) stage.classList.remove('is-error');
     updateVideoStageToggle(!videoStageMinimized);
     persistVideoResumeSession(true);
+    if (videoStageMinimized && options.autoReason === 'out-of-view') showMobileLyricsDock();
     if (!videoStageMinimized && options.focus) focusVideoStage(stage);
 }
 
