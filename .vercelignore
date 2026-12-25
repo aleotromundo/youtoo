@@ -7,3 +7,11 @@ _candidatos-borrar/
 # Scripts de verificación local y plantilla de variables.
 verify_*.py
 .env.example
+
+# Archivos debug/verificacion local (no publicar)
+_half*.js
+_mirror_check.html
+_viz_*.html
+_measure.html
+_binsearch3.html
+_bsrtest.html
