@@ -1,9 +1,12 @@
 // --- COLA SINCRONIZADA ENTRE DISPOSITIVOS ---
 // La cola vive en la tabla nowarfy_user_queue (una fila por usuario; ver
-// supabase/migrations/20261114_nowarfy_user_queue.sql). Cualquier dispositivo puede
-// editarla: cada cambio se combina con la última versión acordada (la "base") y se
-// escribe con control de versión. Si otro dispositivo escribió antes, se vuelve a
-// leer y se combina otra vez, así dos dispositivos no se pisan.
+// supabase/migrations/20261114_nowarfy_user_queue.sql).
+// Arbitraje por rol: si otro equipo es el reproductor activo, este equipo adopta
+// la playlist del servidor tal cual (no la pisa con su copia local vieja). Si este
+// equipo es el reproductor, manda su lista local. Sin rol claro (sin sesión remota
+// o todavía sin reproductor elegido) se conserva el merge por base de siempre.
+// La escritura usa control de versión; si otro equipo escribió antes, se relee y
+// se vuelve a arbitrar, así dos dispositivos no se pisan.
 const NOWARFY_QUEUE_TABLE = 'nowarfy_user_queue';
 const NOWARFY_QUEUE_BASE_KEY = 'nowarfy_queue_base_v1';
 const NOWARFY_QUEUE_MAX_ITEMS = 200;
@@ -36,6 +39,27 @@ function queueSongFingerprint(song) {
 function sameQueueSongs(a, b) {
     if (a.length !== b.length) return false;
     return a.every((song, i) => queueSongFingerprint(song) === queueSongFingerprint(b[i]));
+}
+
+// Rol de reproducción remota: true = este equipo suena, false = suena otro,
+// null = todavía no se sabe (sin sesión remota cargada).
+function nowarfyQueuePlaybackRole() {
+    if (typeof nowarfyRemoteIsPlayer !== 'boolean') return null;
+    if (typeof nowarfyRemoteSession === 'undefined' || !nowarfyRemoteSession) return null;
+    return nowarfyRemoteIsPlayer;
+}
+
+// Decide la playlist acordada según el rol. Devuelve 'remote' (gana el servidor),
+// 'local' (gana este equipo) o 'merge' (combinación por base de siempre).
+function decideQueueMerge(base, local, remote) {
+    const role = nowarfyQueuePlaybackRole();
+    if (role === false) return 'remote';
+    if (role === true) return 'local';
+    // Sin rol claro: un equipo recién abierto que nunca sincronizó (base vacía)
+    // no debe mezclar su lista local vieja con la del servidor: si el servidor
+    // ya tiene una lista, la adopta tal cual.
+    if (!base.length && remote.length) return 'remote';
+    return 'merge';
 }
 
 // base: última versión acordada. local: esta cola. remote: la del servidor.
@@ -160,7 +184,11 @@ async function syncNowarfyQueue() {
             queue = queue.filter(song => !(song.local && !song.storagePath && song.url && !nowarfyLiveLocalUrls.has(song.url)));
             if (queue.length !== before) persistQueueNow();
             const localSongs = queue.map(queueItemForSync).filter(Boolean);
-            const merged = mergeQueueSongs(readQueueSyncBase(uid), localSongs, remoteSongs);
+            const baseSongs = readQueueSyncBase(uid);
+            const decision = decideQueueMerge(baseSongs, localSongs, remoteSongs);
+            const merged = decision === 'remote' ? remoteSongs
+                : decision === 'local' ? localSongs
+                : mergeQueueSongs(baseSongs, localSongs, remoteSongs);
 
             if (!row || !sameQueueSongs(merged, remoteSongs)) {
                 const now = new Date().toISOString();
