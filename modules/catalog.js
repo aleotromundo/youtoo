@@ -222,6 +222,100 @@ function handleSearchKeydown(event) {
     // hasta la lista para mostrarla entera, y al reproducir una pista vuelve al reproductor.
     retroSearchScrollPending = document.body.classList.contains('mode-classic');
 }
+// Búsqueda por voz en el buscador principal: en la compu no hay micrófono en el
+// teclado como en el celular, así que el botón de micrófono dicta la consulta con
+// Web Speech API (mismo criterio es-AR que el panel DJ) y al terminar la frase
+// dispara la misma búsqueda que Enter.
+let searchVoiceRecognition = null;
+let searchVoiceListening = false;
+let searchVoiceOriginalPlaceholder = '';
+function setSearchVoiceButtonListening(listening) {
+    const button = document.getElementById('searchVoiceBtn');
+    if (!button) return;
+    button.classList.toggle('is-listening', listening);
+    button.setAttribute('aria-pressed', String(listening));
+    button.title = listening ? 'Dejar de escuchar' : 'Buscar por voz';
+    button.setAttribute('aria-label', listening ? 'Dejar de escuchar' : 'Buscar por voz');
+    button.innerHTML = `<i class="fas ${listening ? 'fa-stop' : 'fa-microphone'}" aria-hidden="true"></i>`;
+}
+function stopSearchVoiceInput() {
+    if (searchVoiceRecognition && searchVoiceListening) {
+        try { searchVoiceRecognition.stop(); } catch (_) {}
+    }
+}
+function toggleSearchVoiceInput() {
+    const button = document.getElementById('searchVoiceBtn');
+    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Recognition) {
+        if (button) { button.disabled = true; button.title = 'La búsqueda por voz no está disponible en este navegador'; }
+        showToast('La búsqueda por voz no está disponible en este navegador. Probá con Chrome o Edge.', 'fa-microphone-slash');
+        return;
+    }
+    if (searchVoiceListening) { stopSearchVoiceInput(); return; }
+    if (!searchVoiceRecognition) {
+        const recognition = new Recognition();
+        recognition.lang = (navigator.language || '').toLowerCase().startsWith('es') ? 'es-AR' : (navigator.language || 'es-AR');
+        recognition.interimResults = true;
+        recognition.continuous = false;
+        recognition.maxAlternatives = 1;
+        recognition.onstart = () => {
+            searchVoiceListening = true;
+            setSearchVoiceButtonListening(true);
+            searchVoiceOriginalPlaceholder = searchInput.placeholder;
+            searchInput.placeholder = 'Escuchando… decí una canción, un artista o un tema';
+            searchInput.focus();
+        };
+        recognition.onresult = event => {
+            const transcript = Array.from(event.results).map(result => result[0]?.transcript || '').join(' ').trim();
+            if (!transcript) return;
+            searchInput.value = transcript;
+            handleSearchInput();
+            const finalResult = Array.from(event.results).some(result => result.isFinal);
+            if (finalResult) {
+                window.setTimeout(() => {
+                    const query = searchInput.value.trim();
+                    if (!query) return;
+                    channelFilter = null;
+                    performSmartSearch(query);
+                    retroSearchScrollPending = document.body.classList.contains('mode-classic');
+                }, 120);
+            }
+        };
+        recognition.onerror = event => {
+            const messages = {
+                'not-allowed': 'Permiso de micrófono denegado. Habilitalo en el navegador para buscar por voz.',
+                'service-not-allowed': 'Permiso de micrófono denegado. Habilitalo en el navegador para buscar por voz.',
+                'no-speech': 'No escuché nada. Tocá el micrófono e intentá de nuevo.',
+                'audio-capture': 'No se encontró un micrófono en este dispositivo.',
+                'network': 'La búsqueda por voz necesita conexión a internet en este navegador.'
+            };
+            if (event.error && event.error !== 'aborted') {
+                showToast(messages[event.error] || 'No pude entender el audio. Intentá de nuevo.', 'fa-triangle-exclamation');
+            }
+        };
+        recognition.onend = () => {
+            searchVoiceListening = false;
+            setSearchVoiceButtonListening(false);
+            if (searchVoiceOriginalPlaceholder) searchInput.placeholder = searchVoiceOriginalPlaceholder;
+        };
+        searchVoiceRecognition = recognition;
+    }
+    try {
+        searchVoiceRecognition.start();
+    } catch (_) {
+        stopSearchVoiceInput();
+    }
+}
+(function initSearchVoiceButton() {
+    const button = document.getElementById('searchVoiceBtn');
+    if (!button) return;
+    const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!Recognition) {
+        button.disabled = true;
+        button.title = 'La búsqueda por voz no está disponible en este navegador';
+        button.setAttribute('aria-label', 'La búsqueda por voz no está disponible en este navegador');
+    }
+})();
 let retroSearchScrollPending = false;
 let retroReturnPending = false;
 // Filtro por fuente: muestra solo YouTube, Openverse o Jamendo (o todas).
