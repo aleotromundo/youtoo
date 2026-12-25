@@ -263,13 +263,15 @@ function toggleSearchVoiceInput() {
             setSearchVoiceButtonListening(true);
             searchVoiceOriginalPlaceholder = searchInput.placeholder;
             searchInput.placeholder = 'Escuchando… decí una canción, un artista o un tema';
-            searchInput.focus();
+            // Sin focus(): en celular abriría el teclado y puede cortar la escucha.
+            if (searchInput.value.trim()) searchInput.placeholder = 'Escuchando…: ' + searchInput.value.trim();
         };
         recognition.onresult = event => {
             const transcript = Array.from(event.results).map(result => result[0]?.transcript || '').join(' ').trim();
             if (!transcript) return;
             searchInput.value = transcript;
             handleSearchInput();
+            searchInput.placeholder = 'Escuchando…: ' + transcript;
             const finalResult = Array.from(event.results).some(result => result.isFinal);
             if (finalResult) {
                 window.setTimeout(() => {
@@ -282,6 +284,7 @@ function toggleSearchVoiceInput() {
             }
         };
         recognition.onerror = event => {
+            searchVoiceOriginalPlaceholder = searchInput.placeholder;
             const messages = {
                 'not-allowed': 'Permiso de micrófono denegado. Habilitalo en el navegador para buscar por voz.',
                 'service-not-allowed': 'Permiso de micrófono denegado. Habilitalo en el navegador para buscar por voz.',
@@ -290,13 +293,19 @@ function toggleSearchVoiceInput() {
                 'network': 'La búsqueda por voz necesita conexión a internet en este navegador.'
             };
             if (event.error && event.error !== 'aborted') {
-                showToast(messages[event.error] || 'No pude entender el audio. Intentá de nuevo.', 'fa-triangle-exclamation');
+                const msg = messages[event.error] || 'No pude entender el audio. Intentá de nuevo.';
+                searchInput.placeholder = msg;
+                showToast(msg, 'fa-triangle-exclamation');
+                window.setTimeout(() => {
+                    if (!searchVoiceListening && searchVoiceOriginalPlaceholder) searchInput.placeholder = searchVoiceOriginalPlaceholder;
+                }, 4000);
             }
         };
         recognition.onend = () => {
             searchVoiceListening = false;
             setSearchVoiceButtonListening(false);
             if (searchVoiceOriginalPlaceholder) searchInput.placeholder = searchVoiceOriginalPlaceholder;
+            if (searchInput.value.trim() && window.matchMedia('(pointer: fine)').matches) searchInput.focus();
         };
         searchVoiceRecognition = recognition;
     }
