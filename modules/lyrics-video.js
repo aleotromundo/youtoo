@@ -244,6 +244,7 @@ async function toggleLyricsTranslation() {
         return;
     }
     const originalText = plainLyricsFromRecord(currentLyrics.track);
+    if (!originalText) { showToast('No hay letra cargada para traducir', 'fa-language'); return; }
     const resourceId = currentLyrics.resourceId;
     const token = lyricsRequestToken;
     const translationToken = ++lyricsTranslationToken;
@@ -270,6 +271,7 @@ async function toggleLyricsTranslation() {
         if (token === lyricsRequestToken && translationToken === lyricsTranslationToken && currentLyrics?.resourceId === resourceId) {
             if (status) status.textContent = currentLyrics.track.source === 'lyrics.ovh' ? 'Letra encontrada · lyrics.ovh' : `Letra verificada · ${currentLyrics.track.source || 'fuente pública'}`;
             showToast(error?.message || 'No se pudo traducir la letra', 'fa-language');
+            if (status) status.textContent = 'No se pudo traducir: ' + (error?.message || 'error del servidor');
         }
     } finally {
         if (translationToken === lyricsTranslationToken) {
