@@ -68,3 +68,6 @@ _viz_*.html
 _measure.html
 _binsearch3.html
 _bsrtest.html
+
+# Copia local de revisión (no versionar)
+_revisar/
