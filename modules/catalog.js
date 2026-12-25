@@ -325,6 +325,17 @@ function toggleSearchVoiceInput() {
         button.setAttribute('aria-label', 'La búsqueda por voz no está disponible en este navegador');
     }
 })();
+// Atajos: '/' enfoca el buscador y Ctrl/Cmd+K activa la búsqueda por voz.
+document.addEventListener('keydown', event => {
+    const tag = (event.target?.tagName || '').toLowerCase();
+    const typing = ['input','textarea','select'].includes(tag) || event.target?.isContentEditable;
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault(); toggleSearchVoiceInput(); return;
+    }
+    if (event.key === '/' && !typing && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        event.preventDefault(); searchInput.focus(); searchInput.select();
+    }
+});
 let retroSearchScrollPending = false;
 let retroReturnPending = false;
 // Filtro por fuente: muestra solo YouTube, Openverse o Jamendo (o todas).
