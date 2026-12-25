@@ -229,6 +229,7 @@ function handleSearchKeydown(event) {
 let searchVoiceRecognition = null;
 let searchVoiceListening = false;
 let searchVoiceOriginalPlaceholder = '';
+function setSearchVoiceStatus(text) { const el = document.getElementById('searchVoiceStatus'); if (el) el.textContent = text || ''; }
 function setSearchVoiceButtonListening(listening) {
     const button = document.getElementById('searchVoiceBtn');
     if (!button) return;
@@ -263,6 +264,7 @@ function toggleSearchVoiceInput() {
             setSearchVoiceButtonListening(true);
             searchVoiceOriginalPlaceholder = searchInput.placeholder;
             searchInput.placeholder = 'Escuchando… decí una canción, un artista o un tema';
+            setSearchVoiceStatus('Escuchando. Decí una canción, un artista o un tema.');
             // Sin focus(): en celular abriría el teclado y puede cortar la escucha.
             if (searchInput.value.trim()) searchInput.placeholder = 'Escuchando…: ' + searchInput.value.trim();
         };
@@ -294,6 +296,7 @@ function toggleSearchVoiceInput() {
             };
             if (event.error && event.error !== 'aborted') {
                 const msg = messages[event.error] || 'No pude entender el audio. Intentá de nuevo.';
+                setSearchVoiceStatus(msg);
                 searchInput.placeholder = msg;
                 showToast(msg, 'fa-triangle-exclamation');
                 window.setTimeout(() => {
@@ -305,6 +308,7 @@ function toggleSearchVoiceInput() {
             searchVoiceListening = false;
             setSearchVoiceButtonListening(false);
             if (searchVoiceOriginalPlaceholder) searchInput.placeholder = searchVoiceOriginalPlaceholder;
+            if (searchInput.value.trim()) setSearchVoiceStatus('Buscando: ' + searchInput.value.trim());
             if (searchInput.value.trim() && window.matchMedia('(pointer: fine)').matches) searchInput.focus();
         };
         searchVoiceRecognition = recognition;
