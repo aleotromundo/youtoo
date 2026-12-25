@@ -33,7 +33,7 @@ async function chooseGeminiModel(apiKey) {
 }
 
 async function translateWithGemini(text) {
-  const apiKey = String(process.env.GEMINI_PI_KEY || '').trim();
+  const apiKey = String((process.env.GEMINI_API_KEY || process.env.GEMINI_PI_KEY) || '').trim();
   const model = await chooseGeminiModel(apiKey);
   const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`, {
     method: 'POST',
@@ -53,9 +53,9 @@ async function translateWithGemini(text) {
 }
 
 async function translateWithOpenAICompatible(text) {
-  const apiKey = String(process.env.DJ_AI_API_KEY || '').trim();
-  const baseUrl = String(process.env.DJ_AI_API_URL || '').replace(/\/$/, '');
-  const model = String(process.env.DJ_AI_MODEL || '').trim();
+  const apiKey = String((process.env.DJ_AI_API_KEY || process.env.OPENAI_API_KEY) || '').trim();
+  const baseUrl = String((process.env.DJ_AI_API_URL || process.env.OPENAI_API_BASE) || '').replace(/\/$/, '');
+  const model = String((process.env.DJ_AI_MODEL || process.env.OPENAI_MODEL) || '').trim();
   if (!apiKey || !baseUrl || !model) throw new Error('No hay un proveedor de traducción configurado');
   const response = await fetch(`${baseUrl}/chat/completions`, {
     method: 'POST',
@@ -89,10 +89,23 @@ export default async function handler(req, res) {
   if (text.length > 16000) return res.status(413).json({ error: { message: 'La letra supera el máximo admitido para traducir' } });
   if (req.body?.targetLanguage !== 'es') return res.status(400).json({ error: { message: 'Solo se admite traducción al español' } });
 
+  const geminiKey = String((process.env.GEMINI_API_KEY || process.env.GEMINI_PI_KEY) || '').trim();
+  const hasFallback = !!(String((process.env.DJ_AI_API_KEY || process.env.OPENAI_API_KEY) || '').trim()
+    && String((process.env.DJ_AI_API_URL || process.env.OPENAI_API_BASE) || '').trim()
+    && String((process.env.DJ_AI_MODEL || process.env.OPENAI_MODEL) || '').trim());
+  if (!geminiKey && !hasFallback) {
+    return res.status(503).json({ error: { message: 'La traducción no está configurada en el servidor: falta la clave de Gemini en Vercel (Production)' } });
+  }
   try {
-    const translatedText = process.env.GEMINI_PI_KEY
-      ? await translateWithGemini(text)
-      : await translateWithOpenAICompatible(text);
+    let translatedText = null;
+    if (geminiKey) {
+      try { translatedText = await translateWithGemini(text); }
+      catch (geminiError) {
+        console.error('[lyrics-translation] Gemini falló, probando proveedor alternativo:', geminiError?.message || geminiError);
+        if (!hasFallback) throw geminiError;
+      }
+    }
+    if (!translatedText) translatedText = await translateWithOpenAICompatible(text);
     return res.status(200).json({ translatedText, language: 'es' });
   } catch (error) {
     console.error('[lyrics-translation] translation request failed:', error?.message || error);
