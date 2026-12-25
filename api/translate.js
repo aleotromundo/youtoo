@@ -33,7 +33,7 @@ async function chooseGeminiModel(apiKey) {
 }
 
 async function translateWithGemini(text) {
-  const apiKey = String(process.env.GEMINI_API_KEY || '').trim();
+  const apiKey = String((process.env.GEMINI_API_KEY || process.env.GEMINI_PI_KEY) || '').trim();
   const model = await chooseGeminiModel(apiKey);
   const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`, {
     method: 'POST',
@@ -90,7 +90,7 @@ export default async function handler(req, res) {
   if (req.body?.targetLanguage !== 'es') return res.status(400).json({ error: { message: 'Solo se admite traducción al español' } });
 
   try {
-    const translatedText = process.env.GEMINI_API_KEY
+    const translatedText = (process.env.GEMINI_API_KEY || process.env.GEMINI_PI_KEY)
       ? await translateWithGemini(text)
       : await translateWithOpenAICompatible(text);
     return res.status(200).json({ translatedText, language: 'es' });
