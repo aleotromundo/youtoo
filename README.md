@@ -15,20 +15,41 @@ Aplicación web para buscar videos de música, recetas, tutoriales y otros temas
 ## Estructura del proyecto
 
 ```
-├── api/
-│   ├── auth-config.js      # Config pública de Supabase para el cliente
-│   ├── search.js           # Búsqueda de videos/canales/playlists (YouTube + Openverse)
-│   ├── reserve.js          # Guarda resultados de búsqueda como "reserva" en Supabase
-│   ├── cleanup-reserve.js  # Cron job diario: limpia reservas viejas
-│   └── lyrics.js           # Búsqueda y scoring de letras de canciones
-├── assets/                 # Iconos, logo, sonidos, QR
-├── index.html               # Punto de entrada del sitio
-├── script.js                 # Lógica del frontend
-├── styles.css                 # Estilos
-├── sw.js                    # Service Worker (cache del app shell)
-├── manifest.webmanifest    # Manifest de la PWA
-├── vercel.json              # Config de despliegue, rewrites y cron
-└── verify_search_flow.py    # Script de verificación del flujo de búsqueda (no productivo)
+├── api/                      # Funciones serverless (Vercel)
+│   ├── auth-config.js        # Config pública de Supabase para el cliente
+│   ├── search.js             # Búsqueda YouTube + Openverse/Jamendo
+│   ├── reserve.js            # Reserva/cache de resultados en Supabase
+│   ├── cleanup-reserve.js    # Cron diario: limpia reservas viejas
+│   ├── lyrics.js             # Letras: búsqueda, scoring y traducción
+│   ├── translate.js          # Traducción de letras
+│   ├── music-tags.js         # Etiquetas de música libre
+│   └── dj.js                 # Respuestas del panel YouToo DJ
+├── modules/                  # JS del frontend (cargados por script.js)
+│   ├── core.js               # Auth, Supabase y control remoto entre dispositivos
+│   ├── catalog.js            # Buscador (texto y voz), home y resultados
+│   ├── playback-queue.js     # Cola/playlist local y reproducción
+│   ├── queue-sync.js         # Sincronización de la playlist entre dispositivos
+│   ├── dj-panel.js           # Panel YouToo DJ
+│   ├── lyrics-video.js       # Letras sincronizadas y video
+│   ├── player-pwa.js         # Reproductor y PWA
+│   ├── classic.js            # Modo retro Winamp / MilkDrop
+│   ├── milkdrop-engine.js    # Visualizador WebGL2 propio
+│   ├── milkdrop-presets.js   # Presets del visualizador
+│   ├── state-and-taste.js    # Estado global, historial y gustos
+│   ├── reserve.js            # Cliente de reservas de búsqueda
+│   ├── storage.js            # IndexedDB/localStorage
+│   ├── queue-sync.js         # Sincronización de cola (ver arriba)
+│   ├── custom-playlists.js   # Listas personalizadas
+│   └── logger.js             # Registro interno
+├── assets/                   # Iconos, logo, sonidos, QR
+├── index.html                # Punto de entrada del sitio
+├── precios.html              # Página pública de funciones/precios
+├── script.js                 # Cargador versionado de módulos
+├── styles.css                # Estilos principales (+ secondary/classic/custom)
+├── sw.js                     # Service Worker (caché del app shell)
+├── manifest.webmanifest      # Manifest de la PWA
+├── vercel.json               # Despliegue, headers, rewrites y cron
+└── supabase/migrations/      # Migraciones SQL versionadas
 ```
 
 ## Variables de entorno
