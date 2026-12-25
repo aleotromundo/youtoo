@@ -161,7 +161,7 @@
                 <div class="search-toolbar">
                     <div class="search-wrap">
                         <i class="fas fa-magnifying-glass"></i>
-                        <input type="text" class="search-input" id="searchInput" name="nowarfy-search" autocomplete="new-password" readonly onfocus="this.removeAttribute('readonly')" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Buscá música, videos, recetas y más..." oninput="handleSearchInput()" onkeydown="handleSearchKeydown(event)" aria-label="Buscar música, videos, recetas y más">
+                        <input type="text" class="search-input" id="searchInput" inputmode="search" enterkeyhint="search" name="nowarfy-search" autocomplete="new-password" readonly onfocus="this.removeAttribute('readonly')" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Buscá música, videos, recetas y más..." oninput="handleSearchInput()" onkeydown="handleSearchKeydown(event)" aria-label="Buscar música, videos, recetas y más">
                         <button type="button" class="search-clear" id="searchClear" onclick="clearSearch()" aria-label="Limpiar búsqueda"><i class="fas fa-xmark"></i></button>
                         <button type="button" class="search-voice" id="searchVoiceBtn" onclick="toggleSearchVoiceInput()" aria-label="Buscar por voz" aria-pressed="false" title="Buscar por voz"><i class="fas fa-microphone" aria-hidden="true"></i></button>
                     </div>
