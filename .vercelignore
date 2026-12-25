@@ -15,3 +15,6 @@ _viz_*.html
 _measure.html
 _binsearch3.html
 _bsrtest.html
+
+# Documentacion interna
+docs/
