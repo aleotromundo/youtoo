@@ -163,6 +163,7 @@
                         <i class="fas fa-magnifying-glass"></i>
                         <input type="text" class="search-input" id="searchInput" name="nowarfy-search" autocomplete="new-password" readonly onfocus="this.removeAttribute('readonly')" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="Buscá música, videos, recetas y más..." oninput="handleSearchInput()" onkeydown="handleSearchKeydown(event)" aria-label="Buscar música, videos, recetas y más">
                         <button type="button" class="search-clear" id="searchClear" onclick="clearSearch()" aria-label="Limpiar búsqueda"><i class="fas fa-xmark"></i></button>
+                        <button type="button" class="search-voice" id="searchVoiceBtn" onclick="toggleSearchVoiceInput()" aria-label="Buscar por voz" aria-pressed="false" title="Buscar por voz"><i class="fas fa-microphone" aria-hidden="true"></i></button>
                     </div>
                     <button type="button" id="retroModeToggle" class="retro-mode-toggle" role="switch" aria-checked="false" aria-label="Cambiar al modo retro estilo Winamp">
                         <span class="retro-toggle-disc" aria-hidden="true"><i class="fas fa-compact-disc"></i></span>
