@@ -240,6 +240,12 @@ function scoreRecord(record, requested, method, query) {
   const duration = durationInfo(requested.duration, record.duration, Math.min(titleMatch.score, artistMatch.score));
   const variantsMatch = compatibleVersions(requested.title, resultTitle);
   if (!variantsMatch || !duration.accepted || titleMatch.score < 0.82 || artistMatch.score < 0.82) return null;
+  // En la primera pasada (metodo anterior, rapido) los candidatos deben venir del
+  // titulo/artista pedidos; las pistas de la descripcion solo valen en la segunda.
+  const hintPass = query?.hintPass === true;
+  const titleFromHint = titleMatch.candidate?.source === 'description_hint';
+  const artistFromHint = artistMatch.candidate?.source === 'description_hint';
+  if (!hintPass && (titleFromHint || artistFromHint)) return null;
 
   const hasRequestedDuration = Number.isFinite(Number(requested.duration)) && Number(requested.duration) > 0;
   const score = hasRequestedDuration
@@ -303,7 +309,7 @@ async function fetchLyricsOvhOne(artist, title) {
   return plainLyrics;
 }
 
-async function fetchLyricsOvh(requested) {
+async function fetchLyricsOvh(requested, hintPass = false) {
   // lyrics.ovh exige artista/titulo casi exactos: se prueban las variantes limpias
   // (sin "official video", artista embebido en el titulo, etc.) hasta que alguna pegue.
   const titles = deriveTitleCandidates(requested.title);
@@ -321,12 +327,14 @@ async function fetchLyricsOvh(requested) {
   addCombo(titles[1], artists[0]);
   addCombo(titles[0], artists[1]);
   addCombo(requested.title, requested.artist);
-  const hintTitles = deriveHintTitleCandidates(requested);
-  const hintArtists = deriveHintArtistCandidates(requested);
-  addCombo(hintTitles[0], hintArtists[0] || artists[0]);
-  addCombo(hintTitles[0], artists[0]);
-  addCombo(titles[0], hintArtists[0]);
-  for (const combo of combos.slice(0, 6)) {
+  if (hintPass) {
+    const hintTitles = deriveHintTitleCandidates(requested);
+    const hintArtists = deriveHintArtistCandidates(requested);
+    addCombo(hintTitles[0], hintArtists[0] || artists[0]);
+    addCombo(hintTitles[0], artists[0]);
+    addCombo(titles[0], hintArtists[0]);
+  }
+  for (const combo of combos.slice(0, hintPass ? 6 : 4)) {
     const plainLyrics = await fetchLyricsOvhOne(combo.artist, combo.title).catch(() => null);
     if (!plainLyrics) continue;
     return {
@@ -339,8 +347,8 @@ async function fetchLyricsOvh(requested) {
   return null;
 }
 
-async function sendLyricsOvhFallback(res, requested) {
-  const fallback = await fetchLyricsOvh(requested).catch(() => null);
+async function sendLyricsOvhFallback(res, requested, hintPass = false) {
+  const fallback = await fetchLyricsOvh(requested, hintPass).catch(() => null);
   if (!fallback) return null;
   compactCache(res, true);
   return res.status(200).json(fallback);
@@ -355,10 +363,9 @@ function sendUpstreamError(res, result) {
   });
 }
 
-function buildQueryPairs(requested) {
+function buildFastQueryPairs(requested) {
+  // Primera pasada: metodo anterior (titulo/artista limpios). Sin hints, sin demoras extra.
   const titles = deriveTitleCandidates(requested.title);
-  const hintTitles = deriveHintTitleCandidates(requested);
-  const hintArtists = deriveHintArtistCandidates(requested);
   const artists = deriveArtistCandidates(requested.artist, requested.title).map(candidate => candidate.value);
   const pairs = [];
   const add = (title, artist) => {
@@ -377,28 +384,51 @@ function buildQueryPairs(requested) {
   add(titles[0], artists[2]);
   add(requested.title, artists[0]);
   add(titles[0], requested.artist);
-  // Pistas de la descripcion: tema original de un cover, artista original, etc.
+  return pairs.slice(0, MAX_GET_ATTEMPTS);
+}
+
+function buildHintQueryPairs(requested) {
+  // Segunda pasada: pistas de la descripcion (cover sin tema en el titulo, tema original, etc.).
+  const titles = deriveTitleCandidates(requested.title);
+  const hintTitles = deriveHintTitleCandidates(requested);
+  const hintArtists = deriveHintArtistCandidates(requested);
+  const artists = deriveArtistCandidates(requested.artist, requested.title).map(candidate => candidate.value);
+  const pairs = [];
+  const add = (title, artist) => {
+    const cleanTitle = cleanQuery(title);
+    const cleanArtist = cleanQuery(artist);
+    if (!cleanTitle || !cleanArtist) return;
+    const key = `${normalizeText(cleanTitle)}::${normalizeText(cleanArtist)}`;
+    if (pairs.some(pair => pair.key === key)) return;
+    pairs.push({ title: cleanTitle, artist: cleanArtist, key, hintPass: true });
+  };
   add(hintTitles[0], hintArtists[0] || artists[0]);
   add(hintTitles[0], artists[0]);
   add(titles[0], hintArtists[0]);
   add(hintTitles[1], hintArtists[0] || artists[0]);
-  return pairs.slice(0, MAX_GET_ATTEMPTS);
+  return pairs.slice(0, 4);
 }
 
-function buildSearchQueries(requested) {
+function buildFastSearchQueries(requested) {
   const titles = deriveTitleCandidates(requested.title);
-  const hintTitles = deriveHintTitleCandidates(requested);
-  const hintArtists = deriveHintArtistCandidates(requested);
   const artists = deriveArtistCandidates(requested.artist, requested.title).map(candidate => candidate.value);
   return uniqueByNormalized([
     `${titles[1] || titles[0] || ''} ${artists[0] || ''}`,
     `${titles[0] || ''} ${artists[0] || ''}`,
     `${titles[1] || titles[0] || ''} ${artists[1] || ''}`,
     `${requested.title || ''} ${requested.artist || ''}`,
-    `${titles[0] || ''} ${artists[1] || ''}`,
+    `${titles[0] || ''} ${artists[1] || ''}`
+  ].map(cleanQuery)).slice(0, MAX_SEARCH_ATTEMPTS);
+}
+
+function buildHintSearchQueries(requested) {
+  const hintTitles = deriveHintTitleCandidates(requested);
+  const hintArtists = deriveHintArtistCandidates(requested);
+  const artists = deriveArtistCandidates(requested.artist, requested.title).map(candidate => candidate.value);
+  return uniqueByNormalized([
     `${hintTitles[0] || ''} ${hintArtists[0] || artists[0] || ''}`,
     `${hintTitles[0] || ''} ${artists[0] || ''}`
-  ].map(cleanQuery)).slice(0, MAX_SEARCH_ATTEMPTS);
+  ].map(cleanQuery).filter(Boolean)).slice(0, 2);
 }
 
 function getQueryUrl(pair, requested) {
@@ -472,11 +502,14 @@ export default async function handler(req, res) {
 
   try {
     const candidates = [];
-    const pairs = buildQueryPairs(requested);
-    for (const pair of pairs) {
+
+    // PASADA 1 (rapida, metodo anterior): solo titulo/artista pedidos, sin pistas.
+    // Si encuentra, responde enseguida como antes; las pistas no demoran este camino.
+    const fastPairs = buildFastQueryPairs(requested);
+    for (const pair of fastPairs) {
       const result = await fetchLrclib(getQueryUrl(pair, requested));
       if (result.kind === 'upstream_error') {
-        const fallbackResponse = await sendLyricsOvhFallback(res, requested);
+        const fallbackResponse = await sendLyricsOvhFallback(res, requested, false);
         return fallbackResponse || sendUpstreamError(res, result);
       }
       if (result.kind !== 'ok') continue;
@@ -490,10 +523,10 @@ export default async function handler(req, res) {
       return res.status(200).json(formatResponse(selection.candidate));
     }
 
-    for (const query of buildSearchQueries(requested)) {
+    for (const query of buildFastSearchQueries(requested)) {
       const result = await fetchLrclib(getSearchUrl(query));
       if (result.kind === 'upstream_error') {
-        const fallbackResponse = await sendLyricsOvhFallback(res, requested);
+        const fallbackResponse = await sendLyricsOvhFallback(res, requested, false);
         return fallbackResponse || sendUpstreamError(res, result);
       }
       if (result.kind !== 'ok') continue;
@@ -509,8 +542,45 @@ export default async function handler(req, res) {
     }
 
     if (selection.status !== 'accepted') {
-      const fallbackResponse = await sendLyricsOvhFallback(res, requested);
-      if (fallbackResponse) return fallbackResponse;
+      const fastFallback = await sendLyricsOvhFallback(res, requested, false);
+      if (fastFallback) return fastFallback;
+    }
+
+    // PASADA 2 (solo si la rapida no encontro): pistas de la descripcion.
+    // El frontend muestra "Buscando letra…" durante esta espera; la verificacion
+    // de titulo/artista sigue siendo estricta (query.hintPass habilita los hints).
+    const hasHints = deriveHintTitleCandidates(requested).length || deriveHintArtistCandidates(requested).length;
+    if (hasHints) {
+      const hintCandidates = [];
+      for (const pair of buildHintQueryPairs(requested)) {
+        const result = await fetchLrclib(getQueryUrl(pair, requested));
+        if (result.kind === 'upstream_error') continue;
+        if (result.kind !== 'ok') continue;
+        const scored = scoreRecord(responseRecord(result.data), requested, 'exact_get_hint', pair);
+        if (scored) hintCandidates.push(scored);
+      }
+      let hintSelection = selectBest(hintCandidates);
+      if (hintSelection.status === 'accepted') {
+        compactCache(res, true);
+        return res.status(200).json(formatResponse(hintSelection.candidate));
+      }
+      for (const query of buildHintSearchQueries(requested)) {
+        const result = await fetchLrclib(getSearchUrl(query));
+        if (result.kind === 'upstream_error') continue;
+        if (result.kind !== 'ok') continue;
+        for (const record of searchRecords(result.data)) {
+          const scored = scoreRecord(record, requested, 'search_hint', { q: query, hintPass: true });
+          if (scored) hintCandidates.push(scored);
+        }
+        hintSelection = selectBest(hintCandidates);
+        if (hintSelection.status === 'accepted') {
+          compactCache(res, true);
+          return res.status(200).json(formatResponse(hintSelection.candidate));
+        }
+      }
+      const hintFallback = await sendLyricsOvhFallback(res, requested, true);
+      if (hintFallback) return hintFallback;
+      if (hintCandidates.length && selection.status !== 'accepted') selection = hintSelection;
     }
 
     compactCache(res, false);
