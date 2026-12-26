@@ -53,9 +53,17 @@ function versionMarkers(value) {
   return new Set((normalizeText(value).match(/\b(?:live|acoustic|remix|karaoke|instrumental|demo|cover|radio|extended|unplugged|nightcore|slowed|sped|edit)\b/g) || []));
 }
 
-function compatibleVersions(requestedTitle, resultTitle) {
+function compatibleVersions(requestedTitle, resultTitle, hintPass = false) {
   const requested = versionMarkers(requestedTitle);
   const result = versionMarkers(resultTitle);
+  if (hintPass) {
+    // Buscando el tema ORIGINAL de un cover: que el video diga acoustic/cover/unplugged
+    // no debe bloquear la letra del original. Solo bloquean karaoke/instrumental/demo,
+    // que son letras distintas o directamente no tienen letra cantada.
+    const blocking = new Set(['karaoke', 'instrumental', 'demo']);
+    for (const marker of requested) if (blocking.has(marker) && !result.has(marker)) return false;
+    return true;
+  }
   if (!requested.size && !result.size) return true;
   if (requested.size !== result.size) return false;
   for (const marker of requested) if (!result.has(marker)) return false;
@@ -93,6 +101,18 @@ function deriveTitleCandidates(value) {
     embedded?.title,
     cleanQuery(value)
   ]).slice(0, 4);
+}
+
+function splitParentheticalArtist(title) {
+  const match = String(title || '').match(/^(.{2,80}?)\s*[(\[]([^\])]{2,100})[)\]]/);
+  if (!match) return null;
+  const outside = cleanQuery(match[1]);
+  const inside = cleanQuery(match[2]);
+  if (!outside || !inside) return null;
+  const coverMatch = inside.match(/(?:cover|versi[oó]n)\s+(?:by|de|por)\s+(.{2,60})/i);
+  if (coverMatch) return { originalArtist: outside, performer: cleanQuery(coverMatch[1]) };
+  if (/cover|versi[oó]n/i.test(inside)) return { originalArtist: outside, performer: '' };
+  return null;
 }
 
 function deriveHintTitleCandidates(requested) {
@@ -137,11 +157,14 @@ function cleanArtistCandidate(value) {
 
 function deriveArtistCandidates(requestedArtist, requestedTitle) {
   const embedded = splitEmbeddedArtist(requestedTitle);
+  const paren = splitParentheticalArtist(requestedTitle);
   return uniqueByNormalized([
     cleanArtistCandidate(requestedArtist),
     embedded?.artist,
-    cleanQuery(requestedArtist)
-  ]).map((value, index) => ({ value, source: index === 0 ? 'metadata' : index === 1 ? 'title_embedded' : 'raw_metadata' })).slice(0, 4);
+    paren?.originalArtist,
+    cleanQuery(requestedArtist),
+    paren?.performer
+  ]).map((value, index) => ({ value, source: index === 0 ? 'metadata' : index === 1 ? 'title_embedded' : index === 2 ? 'title_parenthetical' : 'raw_metadata' })).slice(0, 5);
 }
 
 function canonicalTitle(value) {
@@ -238,11 +261,11 @@ function scoreRecord(record, requested, method, query) {
   const titleMatch = bestFieldMatch(titleCandidates, resultTitle, canonicalTitle);
   const artistMatch = bestFieldMatch(artistCandidates, record.artistName, canonicalArtist);
   const duration = durationInfo(requested.duration, record.duration, Math.min(titleMatch.score, artistMatch.score));
-  const variantsMatch = compatibleVersions(requested.title, resultTitle);
+  const hintPass = query?.hintPass === true;
+  const variantsMatch = compatibleVersions(requested.title, resultTitle, hintPass);
   if (!variantsMatch || !duration.accepted || titleMatch.score < 0.82 || artistMatch.score < 0.82) return null;
   // En la primera pasada (metodo anterior, rapido) los candidatos deben venir del
   // titulo/artista pedidos; las pistas de la descripcion solo valen en la segunda.
-  const hintPass = query?.hintPass === true;
   const titleFromHint = titleMatch.candidate?.source === 'description_hint';
   const artistFromHint = artistMatch.candidate?.source === 'description_hint';
   if (!hintPass && (titleFromHint || artistFromHint)) return null;

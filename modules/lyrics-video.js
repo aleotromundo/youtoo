@@ -65,9 +65,42 @@ function lyricsSongKey(song) {
 
 // De la descripcion se extraen pistas del tema ORIGINAL (covers, "de quien es", creditos):
 // "Cover de 'Hallelujah' de Leonard Cohen", "tema de Queen", etc. Sin descripcion util, vacio.
+function lyricsTitleHints(song) {
+    // El tema original puede estar en el propio titulo: "Tool (acoustic cover by Summer Woods)"
+    // trae el artista original entre parentesis, y el subtitulo/canal puede traer el tema.
+    const hints = [];
+    const push = (title, artist) => {
+        const cleanTitle = String(title || '').replace(/^[\s"'“”‘’«»]+|[\s"'“”‘’«».,;:]+$/g, '').trim();
+        const cleanArtist = String(artist || '').replace(/^[\s"'“”‘’«»]+|[\s"'“”‘’«».,;:]+$/g, '').trim();
+        if (!cleanTitle || cleanTitle.length < 2 || cleanTitle.length > 90) return;
+        if (/^(youtube|official|video|audio|music|cover|version|tema|cancion|song)$/i.test(cleanTitle)) return;
+        const key = `${lyricsTextKey(cleanTitle)}::${lyricsTextKey(cleanArtist)}`;
+        if (hints.some(hint => hint.key === key)) return;
+        hints.push({ title: cleanTitle, artist: cleanArtist, key });
+    };
+    const rawTitle = normalizeSourceText(song?.title || '');
+    const paren = rawTitle.match(/^(.{2,80}?)\s*[(\[]([^\])]{2,100})[)\]]/);
+    if (paren) {
+        const inside = paren[2];
+        const outside = paren[1].trim();
+        const coverMatch = inside.match(/(?:cover|versi[oó]n)\s+(?:by|de|por)\s+(.{2,60})/i);
+        const originalArtist = coverMatch ? outside : '';
+        const performer = coverMatch ? coverMatch[1].trim() : '';
+        const subtitle = String(song?.description || '').trim().split(/\n/)[0].trim();
+        if (coverMatch && subtitle && subtitle.length <= 90) push(subtitle, originalArtist);
+        if (coverMatch && performer) push(outside, performer);
+        if (!coverMatch && /cover|versi[oó]n/i.test(inside)) push(outside, lyricsArtistName(song));
+    }
+    const subtitleLine = String(song?.description || '').trim().split(/\n/)[0].trim();
+    if (subtitleLine && subtitleLine.length >= 2 && subtitleLine.length <= 90 && !/^(youtube|official)/i.test(subtitleLine)) {
+        push(subtitleLine, lyricsArtistName(song));
+    }
+    return hints;
+}
+
 function lyricsDescriptionHints(song) {
     const desc = normalizeSourceText(song?.description || '').slice(0, 1200);
-    if (!desc) return [];
+    if (!desc) return lyricsTitleHints(song);
     const hints = [];
     const push = (title, artist) => {
         const cleanTitle = String(title || '').replace(/^[\s"'“”‘’«»]+|[\s"'“”‘’«».,;:]+$/g, '').trim();
@@ -92,7 +125,9 @@ function lyricsDescriptionHints(song) {
         else if (match[2] !== undefined) push(match[1], match[2]);
         else push('', match[1]);
     }
-    return hints.slice(0, 3);
+    const merged = [...lyricsTitleHints(song), ...hints];
+    const seen = new Set();
+    return merged.filter(hint => { if (seen.has(hint.key)) return false; seen.add(hint.key); return true; }).slice(0, 3);
 }
 
 function lyricsEligibleSong(song) {
