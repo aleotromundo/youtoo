@@ -1,11 +1,12 @@
 const LRCLIB_GET_API = 'https://lrclib.net/api/get';
 const LRCLIB_SEARCH_API = 'https://lrclib.net/api/search';
 const APP_USER_AGENT = 'Nowarfy-YouToo/1.0 (https://nowarfy.vercel.app/)';
-const MAX_GET_ATTEMPTS = 4;
-const MAX_SEARCH_ATTEMPTS = 2;
+const MAX_GET_ATTEMPTS = 6;
+const MAX_SEARCH_ATTEMPTS = 4;
 const MAX_SEARCH_RESULTS = 20;
 const EXACT_DURATION_TOLERANCE_SECONDS = 3;
-const BOUNDED_DURATION_TOLERANCE_SECONDS = 12;
+const BOUNDED_DURATION_TOLERANCE_SECONDS = 45;
+const NEAR_DURATION_TOLERANCE_SECONDS = 180;
 const MIN_FIELD_SCORE = 0.9;
 const MIN_ACCEPT_SCORE = 0.9;
 
@@ -159,7 +160,7 @@ function bestFieldMatch(candidates, resultValue, canonicalizer) {
   }, null) || { score: 0, candidate: null };
 }
 
-function durationInfo(requestedDuration, resultDuration) {
+function durationInfo(requestedDuration, resultDuration, fieldStrength = 0) {
   const requested = Number(requestedDuration);
   const result = Number(resultDuration);
   const requestedAvailable = Number.isFinite(requested) && requested > 0;
@@ -168,14 +169,22 @@ function durationInfo(requestedDuration, resultDuration) {
     return { compared: false, exact: null, accepted: true, score: 1, delta: null };
   }
   const delta = Math.abs(requested - result);
-  if (delta > BOUNDED_DURATION_TOLERANCE_SECONDS) {
+  // Tolerancia escalonada: con titulo+artista casi perfectos se aceptan versiones de
+  // YouTube con intro/outro (hasta 3 min); con match flojo se exige cercania estricta.
+  const tolerance = fieldStrength >= 0.97
+    ? NEAR_DURATION_TOLERANCE_SECONDS
+    : fieldStrength >= 0.9
+      ? BOUNDED_DURATION_TOLERANCE_SECONDS
+      : EXACT_DURATION_TOLERANCE_SECONDS * 4;
+  if (delta > tolerance) {
     return { compared: true, exact: false, accepted: false, score: 0, delta };
   }
+  const exact = delta <= EXACT_DURATION_TOLERANCE_SECONDS;
   return {
     compared: true,
-    exact: delta <= EXACT_DURATION_TOLERANCE_SECONDS,
+    exact,
     accepted: true,
-    score: delta <= EXACT_DURATION_TOLERANCE_SECONDS ? 1 : 0.9 - ((delta - EXACT_DURATION_TOLERANCE_SECONDS) * 0.015),
+    score: exact ? 1 : Math.max(0.55, 0.92 - (delta * 0.0012)),
     delta
   };
 }
@@ -191,7 +200,7 @@ function scoreRecord(record, requested, method, query) {
   const resultTitle = record.trackName || record.name || '';
   const titleMatch = bestFieldMatch(titleCandidates, resultTitle, canonicalTitle);
   const artistMatch = bestFieldMatch(artistCandidates, record.artistName, canonicalArtist);
-  const duration = durationInfo(requested.duration, record.duration);
+  const duration = durationInfo(requested.duration, record.duration, Math.min(titleMatch.score, artistMatch.score));
   const variantsMatch = compatibleVersions(requested.title, resultTitle);
   if (!variantsMatch || !duration.accepted || titleMatch.score < 0.82 || artistMatch.score < 0.82) return null;
 
@@ -247,19 +256,45 @@ async function fetchLrclib(url) {
   return { kind: 'ok', response, data };
 }
 
-async function fetchLyricsOvh(requested) {
-  const url = `https://api.lyrics.ovh/v1/${encodeURIComponent(requested.artist)}/${encodeURIComponent(requested.title)}`;
+async function fetchLyricsOvhOne(artist, title) {
+  const url = `https://api.lyrics.ovh/v1/${encodeURIComponent(artist)}/${encodeURIComponent(title)}`;
   const response = await fetch(url, { headers: { Accept: 'application/json', 'User-Agent': APP_USER_AGENT }, signal: AbortSignal.timeout(9000) });
   const data = await response.json().catch(() => null);
   if (!response.ok) return null;
   const plainLyrics = String(data?.lyrics || '').trim();
   if (!plainLyrics || plainLyrics.length > 16000) return null;
-  return {
-    found: true,
-    verified: true,
-    verification: { artist: true, title: true, duration: null, durationExact: null, confidence: 0.9, matchMethod: 'lyrics_ovh_artist_title', titleQuery: requested.title, artistQuery: requested.artist },
-    track: { id: null, title: requested.title, artist: requested.artist, album: '', duration: null, plainLyrics, syncedLyrics: '', source: 'lyrics.ovh', sourceUrl: 'https://lyrics.ovh/' }
+  return plainLyrics;
+}
+
+async function fetchLyricsOvh(requested) {
+  // lyrics.ovh exige artista/titulo casi exactos: se prueban las variantes limpias
+  // (sin "official video", artista embebido en el titulo, etc.) hasta que alguna pegue.
+  const titles = deriveTitleCandidates(requested.title);
+  const artists = deriveArtistCandidates(requested.artist, requested.title).map(candidate => candidate.value);
+  const combos = [];
+  const addCombo = (title, artist) => {
+    const cleanTitle = cleanQuery(title);
+    const cleanArtist = cleanQuery(artist);
+    if (!cleanTitle || !cleanArtist) return;
+    const key = `${normalizeText(cleanTitle)}::${normalizeText(cleanArtist)}`;
+    if (combos.some(combo => combo.key === key)) return;
+    combos.push({ title: cleanTitle, artist: cleanArtist, key });
   };
+  addCombo(titles[0], artists[0]);
+  addCombo(titles[1], artists[0]);
+  addCombo(titles[0], artists[1]);
+  addCombo(requested.title, requested.artist);
+  for (const combo of combos.slice(0, 4)) {
+    const plainLyrics = await fetchLyricsOvhOne(combo.artist, combo.title).catch(() => null);
+    if (!plainLyrics) continue;
+    return {
+      found: true,
+      verified: true,
+      verification: { artist: true, title: true, duration: null, durationExact: null, confidence: 0.88, matchMethod: 'lyrics_ovh_artist_title', titleQuery: combo.title, artistQuery: combo.artist },
+      track: { id: null, title: combo.title, artist: combo.artist, album: '', duration: null, plainLyrics, syncedLyrics: '', source: 'lyrics.ovh', sourceUrl: 'https://lyrics.ovh/' }
+    };
+  }
+  return null;
 }
 
 async function sendLyricsOvhFallback(res, requested) {
@@ -294,6 +329,10 @@ function buildQueryPairs(requested) {
   add(titles[1], artists[0]);
   add(titles[0], artists[1]);
   add(titles[1], artists[1]);
+  add(titles[2], artists[0]);
+  add(titles[0], artists[2]);
+  add(requested.title, artists[0]);
+  add(titles[0], requested.artist);
   return pairs.slice(0, MAX_GET_ATTEMPTS);
 }
 
@@ -303,7 +342,9 @@ function buildSearchQueries(requested) {
   return uniqueByNormalized([
     `${titles[1] || titles[0] || ''} ${artists[0] || ''}`,
     `${titles[0] || ''} ${artists[0] || ''}`,
-    `${titles[1] || titles[0] || ''} ${artists[1] || ''}`
+    `${titles[1] || titles[0] || ''} ${artists[1] || ''}`,
+    `${requested.title || ''} ${requested.artist || ''}`,
+    `${titles[0] || ''} ${artists[1] || ''}`
   ].map(cleanQuery)).slice(0, MAX_SEARCH_ATTEMPTS);
 }
 
@@ -338,7 +379,7 @@ function formatResponse(scored) {
       duration: duration.compared ? duration.accepted : null,
       durationExact: duration.compared ? duration.exact : null,
       durationDelta: duration.delta === null ? null : Math.round(duration.delta * 10) / 10,
-      durationToleranceSeconds: duration.compared && !duration.exact ? BOUNDED_DURATION_TOLERANCE_SECONDS : EXACT_DURATION_TOLERANCE_SECONDS,
+      durationToleranceSeconds: duration.compared && !duration.exact ? NEAR_DURATION_TOLERANCE_SECONDS : EXACT_DURATION_TOLERANCE_SECONDS,
       confidence: Math.round(score * 1000) / 1000,
       matchMethod: method,
       titleQuery: query?.title || '',
