@@ -2,7 +2,7 @@
 // No devuelve la clave. Lista modelos de texto y prueba los Flash candidatos.
 export default async function handler(req, res) {
   res.setHeader('Cache-Control', 'no-store');
-  const apiKey = String((process.env.GEMINI_API_KEY || process.env.GEMINI_PI_KEY) || '').trim();
+  const apiKey = String(process.env.GEMINI_API_KEY || '').trim();
   if (!apiKey) return res.status(200).json({ claveEncontrada: false, veredicto: 'FALTA LA CLAVE en Vercel Production' });
   try {
     const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?pageSize=100&key=${encodeURIComponent(apiKey)}`, { signal: AbortSignal.timeout(20000) });

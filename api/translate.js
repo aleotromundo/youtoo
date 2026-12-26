@@ -37,7 +37,7 @@ async function chooseGeminiModel(apiKey) {
 }
 
 async function translateWithGemini(text) {
-  const apiKey = String((process.env.GEMINI_API_KEY || process.env.GEMINI_PI_KEY) || '').trim();
+  const apiKey = String(process.env.GEMINI_API_KEY || '').trim();
   const model = await chooseGeminiModel(apiKey);
   const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`, {
     method: 'POST',
@@ -93,7 +93,7 @@ export default async function handler(req, res) {
   if (text.length > 16000) return res.status(413).json({ error: { message: 'La letra supera el máximo admitido para traducir' } });
   if (req.body?.targetLanguage !== 'es') return res.status(400).json({ error: { message: 'Solo se admite traducción al español' } });
 
-  const geminiKey = String((process.env.GEMINI_API_KEY || process.env.GEMINI_PI_KEY) || '').trim();
+  const geminiKey = String(process.env.GEMINI_API_KEY || '').trim();
   const hasFallback = !!(String((process.env.DJ_AI_API_KEY || process.env.OPENAI_API_KEY) || '').trim()
     && String((process.env.DJ_AI_API_URL || process.env.OPENAI_API_BASE) || '').trim()
     && String((process.env.DJ_AI_MODEL || process.env.OPENAI_MODEL) || '').trim());

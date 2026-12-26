@@ -85,7 +85,7 @@ function djUserPayload(message, context) {
   });
 }
 async function geminiReply(message, context) {
-  const apiKey = String((process.env.GEMINI_API_KEY || process.env.GEMINI_PI_KEY) || '').trim();
+  const apiKey = String(process.env.GEMINI_API_KEY || '').trim();
   if (!apiKey) return null;
   const models = await chooseGeminiModels(apiKey);
   for (const model of models) {
@@ -133,7 +133,7 @@ export default async function handler(req, res) {
   let messageText = null;
   let mode = 'local';
   try {
-    if ((process.env.GEMINI_API_KEY || process.env.GEMINI_PI_KEY)) {
+    if (process.env.GEMINI_API_KEY) {
       messageText = await geminiReply(message, context);
       mode = 'gemini';
     } else {
