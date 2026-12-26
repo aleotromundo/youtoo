@@ -95,6 +95,35 @@ function deriveTitleCandidates(value) {
   ]).slice(0, 4);
 }
 
+function deriveHintTitleCandidates(requested) {
+  const values = [];
+  (requested?.hints || []).forEach(hint => {
+    if (hint?.title) values.push(hint.title, stripDecorativeTitle(hint.title));
+  });
+  return uniqueByNormalized(values).slice(0, 3);
+}
+
+function deriveHintArtistCandidates(requested) {
+  const values = [];
+  (requested?.hints || []).forEach(hint => {
+    if (hint?.artist) values.push(cleanArtistCandidate(hint.artist));
+  });
+  return uniqueByNormalized(values).slice(0, 3);
+}
+
+function parseLyricsHints(raw) {
+  try {
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.slice(0, 3).map(hint => ({
+      title: cleanQuery(hint?.title, 120),
+      artist: cleanQuery(hint?.artist, 100)
+    })).filter(hint => hint.title || hint.artist);
+  } catch (_) {
+    return [];
+  }
+}
+
 function cleanArtistCandidate(value) {
   let text = splitCamelCase(cleanQuery(value));
   text = text
@@ -195,8 +224,16 @@ function hasLyrics(record) {
 
 function scoreRecord(record, requested, method, query) {
   if (!record || !hasLyrics(record)) return null;
-  const titleCandidates = deriveTitleCandidates(requested.title).map(value => ({ value, source: value === stripDecorativeTitle(requested.title) ? 'clean_title' : 'title_variant' }));
-  const artistCandidates = deriveArtistCandidates(requested.artist, requested.title);
+  // La descripcion/hints solo suman candidatos de busqueda: la aceptacion sigue
+  // exigiendo titulo y artista fuertes contra el registro (verificado igual).
+  const titleCandidates = [
+    ...deriveTitleCandidates(requested.title).map(value => ({ value, source: value === stripDecorativeTitle(requested.title) ? 'clean_title' : 'title_variant' })),
+    ...deriveHintTitleCandidates(requested).map(value => ({ value, source: 'description_hint' }))
+  ];
+  const artistCandidates = [
+    ...deriveArtistCandidates(requested.artist, requested.title),
+    ...deriveHintArtistCandidates(requested).map(value => ({ value, source: 'description_hint' }))
+  ];
   const resultTitle = record.trackName || record.name || '';
   const titleMatch = bestFieldMatch(titleCandidates, resultTitle, canonicalTitle);
   const artistMatch = bestFieldMatch(artistCandidates, record.artistName, canonicalArtist);
@@ -284,7 +321,12 @@ async function fetchLyricsOvh(requested) {
   addCombo(titles[1], artists[0]);
   addCombo(titles[0], artists[1]);
   addCombo(requested.title, requested.artist);
-  for (const combo of combos.slice(0, 4)) {
+  const hintTitles = deriveHintTitleCandidates(requested);
+  const hintArtists = deriveHintArtistCandidates(requested);
+  addCombo(hintTitles[0], hintArtists[0] || artists[0]);
+  addCombo(hintTitles[0], artists[0]);
+  addCombo(titles[0], hintArtists[0]);
+  for (const combo of combos.slice(0, 6)) {
     const plainLyrics = await fetchLyricsOvhOne(combo.artist, combo.title).catch(() => null);
     if (!plainLyrics) continue;
     return {
@@ -315,6 +357,8 @@ function sendUpstreamError(res, result) {
 
 function buildQueryPairs(requested) {
   const titles = deriveTitleCandidates(requested.title);
+  const hintTitles = deriveHintTitleCandidates(requested);
+  const hintArtists = deriveHintArtistCandidates(requested);
   const artists = deriveArtistCandidates(requested.artist, requested.title).map(candidate => candidate.value);
   const pairs = [];
   const add = (title, artist) => {
@@ -333,18 +377,27 @@ function buildQueryPairs(requested) {
   add(titles[0], artists[2]);
   add(requested.title, artists[0]);
   add(titles[0], requested.artist);
+  // Pistas de la descripcion: tema original de un cover, artista original, etc.
+  add(hintTitles[0], hintArtists[0] || artists[0]);
+  add(hintTitles[0], artists[0]);
+  add(titles[0], hintArtists[0]);
+  add(hintTitles[1], hintArtists[0] || artists[0]);
   return pairs.slice(0, MAX_GET_ATTEMPTS);
 }
 
 function buildSearchQueries(requested) {
   const titles = deriveTitleCandidates(requested.title);
+  const hintTitles = deriveHintTitleCandidates(requested);
+  const hintArtists = deriveHintArtistCandidates(requested);
   const artists = deriveArtistCandidates(requested.artist, requested.title).map(candidate => candidate.value);
   return uniqueByNormalized([
     `${titles[1] || titles[0] || ''} ${artists[0] || ''}`,
     `${titles[0] || ''} ${artists[0] || ''}`,
     `${titles[1] || titles[0] || ''} ${artists[1] || ''}`,
     `${requested.title || ''} ${requested.artist || ''}`,
-    `${titles[0] || ''} ${artists[1] || ''}`
+    `${titles[0] || ''} ${artists[1] || ''}`,
+    `${hintTitles[0] || ''} ${hintArtists[0] || artists[0] || ''}`,
+    `${hintTitles[0] || ''} ${artists[0] || ''}`
   ].map(cleanQuery)).slice(0, MAX_SEARCH_ATTEMPTS);
 }
 
@@ -409,7 +462,9 @@ export default async function handler(req, res) {
     title: cleanQuery(req.query.title),
     artist: cleanQuery(req.query.artist),
     album: cleanQuery(req.query.album),
-    duration: Number(req.query.duration)
+    duration: Number(req.query.duration),
+    description: cleanQuery(req.query.description, 600),
+    hints: parseLyricsHints(req.query.hints)
   };
   if (!requested.title || !requested.artist) {
     return res.status(400).json({ found: false, error: { message: 'Faltan título y artista' } });

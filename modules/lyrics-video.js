@@ -63,6 +63,38 @@ function lyricsSongKey(song) {
     return `${lyricsTextKey(lyricsArtistName(song))}::${lyricsTextKey(lyricsTrackTitle(song))}`;
 }
 
+// De la descripcion se extraen pistas del tema ORIGINAL (covers, "de quien es", creditos):
+// "Cover de 'Hallelujah' de Leonard Cohen", "tema de Queen", etc. Sin descripcion util, vacio.
+function lyricsDescriptionHints(song) {
+    const desc = normalizeSourceText(song?.description || '').slice(0, 1200);
+    if (!desc) return [];
+    const hints = [];
+    const push = (title, artist) => {
+        const cleanTitle = String(title || '').replace(/^[\s"'“”‘’«»]+|[\s"'“”‘’«».,;:]+$/g, '').trim();
+        const cleanArtist = String(artist || '').replace(/^[\s"'“”‘’«»]+|[\s"'“”‘’«».,;:]+$/g, '').trim();
+        if (!cleanTitle || cleanTitle.length < 2 || cleanTitle.length > 90) return;
+        if (/^(youtube|official|video|audio|music|cover|version|tema|cancion|song)$/i.test(cleanTitle)) return;
+        const key = `${lyricsTextKey(cleanTitle)}::${lyricsTextKey(cleanArtist)}`;
+        if (hints.some(hint => hint.key === key)) return;
+        hints.push({ title: cleanTitle, artist: cleanArtist, key });
+    };
+    const patterns = [
+        /(?:cover|version)\s+(?:de\s+)?["'“”‘’«]([^"'“”‘’»]{2,90})["'“”‘’»]\s*(?:de|by|original(?:\s+de)?|interpretad[ao](?:\s+por)?)\s+([^.,;\n]{2,60})/i,
+        /(?:cover|version)\s+(?:de\s+)?["'“”‘’«]([^"'“”‘’»]{2,90})["'“”‘’»]/i,
+        /["'“”‘’«]([^"'“”‘’»]{2,90})["'“”‘’»]\s*(?:de|by|original(?:\s+de)?|interpretad[ao](?:\s+por)?)\s+([^.,;\n]{2,60})/i,
+        /(?:original(?:mente)?\s+(?:de|by)|tema\s+de|canci[oó]n\s+de)\s+([^.,;\n]{2,60}?)(?:\s*[-–—|]\s*|\s+[-–—]\s+|[,;\n]|$)/i,
+        /(.{2,90}?)\s+(?:cover|version)\s+(?:de|by)\s+([^.,;\n]{2,60})/i
+    ];
+    for (const pattern of patterns) {
+        const match = desc.match(pattern);
+        if (!match) continue;
+        if (match[3] !== undefined) push(match[1], match[2]);
+        else if (match[2] !== undefined) push(match[1], match[2]);
+        else push('', match[1]);
+    }
+    return hints.slice(0, 3);
+}
+
 function lyricsEligibleSong(song) {
     if (!song || song.isPlaylist || !['yt', 'mp3', 'freevideo'].includes(song.type)) return false;
     const artist = lyricsArtistName(song);
@@ -233,6 +265,10 @@ async function loadVerifiedLyrics(song, options = {}) {
     const params = new URLSearchParams({ title: lyricsTrackTitle(song), artist: lyricsArtistName(song) });
     const duration = Number(song.duration);
     if (Number.isFinite(duration) && duration > 0) params.set('duration', String(Math.round(duration)));
+    const descHint = normalizeSourceText(song?.description || '').slice(0, 500);
+    if (descHint) params.set('description', descHint);
+    const hints = lyricsDescriptionHints(song);
+    if (hints.length) params.set('hints', JSON.stringify(hints.map(hint => ({ title: hint.title, artist: hint.artist }))));
     try {
         const response = await fetch(`/api/lyrics?${params.toString()}`, { headers: { Accept: 'application/json' } });
         const data = await response.json().catch(() => null);
