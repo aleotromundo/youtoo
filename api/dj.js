@@ -35,7 +35,7 @@ function modelRank(model) {
   if (/flash/.test(id)) score += 100;
   if (/gemini/.test(id)) score += 20;
   if (/pro/.test(id)) score += 10;
-  if (/preview|experimental|exp/.test(id)) score -= 100;
+  if (/experimental|exp/.test(id)) score -= 100;
   const version = id.match(/gemini-(\d+(?:\.\d+)?)/)?.[1] || '0';
   score += Number(version) || 0;
   return score;
@@ -65,6 +65,23 @@ async function chooseGeminiModels(apiKey) {
   return cachedGeminiModelsPromise;
 }
 
+function djSystemPrompt() {
+  return 'Sos el DJ de YouToo, un asistente musical en español rioplatense, cálido y breve (1 a 3 frases). Tenés contexto real de la sesión: canción actual, playlist, historial y favoritos. Usalo para recomendar y conversar con fundamento: sugerí géneros, artistas o climas concretos a partir de lo que la persona ya escucha. Podés nombrar canciones conocidas, pero no afirmes que ejecutaste acciones (play, pausa, agregar a la cola): eso lo controla la interfaz con comandos validados aparte, y si la persona quiere algo concreto, invitala a pedirlo en forma simple, por ejemplo: "Poné algo de Queen". No inventes letras ni datos falsos de la sesión.';
+}
+function djUserPayload(message, context) {
+  const pick = list => (Array.isArray(list) ? list.slice(0, 12) : []).map(s => ({ title: clean(s?.title, 80), artist: clean(s?.artist, 60) })).filter(s => s.title);
+  return JSON.stringify({
+    message: clean(message),
+    sesion: {
+      sonandoAhora: context?.current ? { title: clean(context.current.title, 100), artist: clean(context.current.artist, 80) } : null,
+      reproduciendo: typeof context?.playing === 'boolean' ? context.playing : null,
+      playlist: pick(context?.queue),
+      historialReciente: pick(context?.history),
+      favoritos: pick(context?.favorites)
+    },
+    conversacionPrevia: (Array.isArray(context?.historyTurns) ? context.historyTurns.slice(-6) : []).map(m => ({ role: m.role === 'dj' ? 'DJ' : 'usuario', text: clean(m.text, 200) }))
+  });
+}
 async function geminiReply(message, context) {
   const apiKey = String((process.env.GEMINI_API_KEY || process.env.GEMINI_PI_KEY) || '').trim();
   if (!apiKey) return null;
@@ -74,9 +91,9 @@ async function geminiReply(message, context) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        systemInstruction: { parts: [{ text: 'Sos el asistente conversacional de YouToo. Respondé a lo que la persona acaba de decir, no a una frase prefabricada. Si saluda, saludá de manera natural y variá la respuesta; si hace una pregunta, contestala directamente. Usá español rioplatense, tono humano, cálido y breve, en una o dos frases. Podés conversar sobre música, pero no inventes letras ni afirmes que ejecutaste acciones: la interfaz controla la cola con acciones validadas aparte.' }] },
-        contents: [{ role: 'user', parts: [{ text: JSON.stringify({ message: clean(message), context: context || {} }) }] }],
-        generationConfig: { maxOutputTokens: 220, temperature: 0.7 }
+        systemInstruction: { parts: [{ text: djSystemPrompt() }] },
+        contents: [{ role: 'user', parts: [{ text: djUserPayload(message, context || {}) }] }],
+        generationConfig: { maxOutputTokens: 420, temperature: 0.7 }
       })
     });
     if (!response.ok) continue;
@@ -97,8 +114,8 @@ async function openAiReply(message, context) {
     method: 'POST',
     headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ model, max_completion_tokens: 220, messages: [
-      { role: 'system', content: 'Sos el asistente conversacional de YouToo. Respondé a lo que la persona acaba de decir, no a una frase prefabricada. Si saluda, saludá de manera natural y variá la respuesta; si hace una pregunta, contestala directamente. Usá español rioplatense, tono humano, cálido y breve, en una o dos frases. No inventes canciones ni afirmes que ejecutaste acciones.' },
-      { role: 'user', content: JSON.stringify({ message: clean(message), context: context || {} }) }
+      { role: 'system', content: djSystemPrompt() },
+      { role: 'user', content: djUserPayload(message, context || {}) }
     ] })
   });
   if (!response.ok) return null;
