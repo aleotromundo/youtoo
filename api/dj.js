@@ -44,6 +44,7 @@ function modelRank(model) {
 async function chooseGeminiModels(apiKey) {
   const configured = normalizeGeminiModel(process.env.GEMINI_MODEL);
   if (configured) return [configured];
+  return ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3-flash-preview'];
   if (!cachedGeminiModelsPromise) {
     cachedGeminiModelsPromise = fetch(`https://generativelanguage.googleapis.com/v1beta/models?pageSize=100&key=${encodeURIComponent(apiKey)}`)
       .then(async response => {

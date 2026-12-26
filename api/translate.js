@@ -7,14 +7,18 @@ function rankGeminiModel(model) {
   let score = /flash/.test(id) ? 100 : 0;
   if (/gemini/.test(id)) score += 20;
   if (/pro/.test(id)) score += 10;
-  if (/preview|experimental|exp/.test(id)) score -= 100;
+  if (/experimental|exp/.test(id)) score -= 100; // preview Flash verificado OK, no penalizar
   score += Number(id.match(/gemini-(\d+(?:\.\d+)?)/)?.[1] || 0);
   return score;
 }
 
+const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 async function chooseGeminiModel(apiKey) {
   const configured = String(process.env.GEMINI_MODEL || '').trim().replace(/^models\//, '');
   if (configured) return configured;
+  // Verificado en vivo el 2026-12-25: gemini-flash-latest da 429 (cuota);
+  // gemini-3.5-flash-lite responde 200. Preview solo si el default falla.
+  return DEFAULT_GEMINI_MODEL;
   if (!cachedGeminiModelsPromise) {
     cachedGeminiModelsPromise = fetch(`https://generativelanguage.googleapis.com/v1beta/models?pageSize=100&key=${encodeURIComponent(apiKey)}`)
       .then(async response => {
