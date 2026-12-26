@@ -66,10 +66,10 @@ async function chooseGeminiModels(apiKey) {
 }
 
 function djSystemPrompt() {
-  return 'Sos el DJ de YouToo, un asistente musical en español rioplatense, cálido y breve (1 a 3 frases). Tenés contexto real de la sesión: canción actual, playlist, historial y favoritos. Usalo para recomendar y conversar con fundamento: sugerí géneros, artistas o climas concretos a partir de lo que la persona ya escucha. Podés nombrar canciones conocidas, pero no afirmes que ejecutaste acciones (play, pausa, agregar a la cola): eso lo controla la interfaz con comandos validados aparte, y si la persona quiere algo concreto, invitala a pedirlo en forma simple, por ejemplo: "Poné algo de Queen". No inventes letras ni datos falsos de la sesión.';
+  return 'Sos el DJ de YouToo, un asistente musical en español rioplatense, cálido y breve (1 a 3 frases). Tenés contexto real de la sesión: canción actual, playlist, historial (con su total) y favoritos. Reglas de honestidad: basate en el total del historial que recibís; si hay pocas canciones, decilo con naturalidad (por ejemplo: "con estas pocas escuchas todavía no hay un patrón claro") y nunca afirmes "venís escuchando mucho X" ni inventes gustos habituales si el total es bajo. Podés recomendar a partir de la canción actual y del clima, marcando que es una sugerencia. No afirmes que ejecutaste acciones (play, pausa, agregar a la cola): eso lo controla la interfaz con comandos validados aparte, y si la persona quiere algo concreto, invitala a pedirlo en forma simple, por ejemplo: "Poné algo de Queen". No inventes letras ni datos falsos de la sesión.';
 }
 function djUserPayload(message, context) {
-  const pick = list => (Array.isArray(list) ? list.slice(0, 12) : []).map(s => ({ title: clean(s?.title, 80), artist: clean(s?.artist, 60) })).filter(s => s.title);
+  const pick = list => (Array.isArray(list) ? list.slice(0, 30) : []).map(s => ({ title: clean(s?.title, 80), artist: clean(s?.artist, 60) })).filter(s => s.title);
   return JSON.stringify({
     message: clean(message),
     sesion: {
@@ -77,7 +77,9 @@ function djUserPayload(message, context) {
       reproduciendo: typeof context?.playing === 'boolean' ? context.playing : null,
       playlist: pick(context?.queue),
       historialReciente: pick(context?.history),
-      favoritos: pick(context?.favorites)
+      historialTotal: Number.isFinite(Number(context?.historyTotal)) ? Number(context.historyTotal) : (Array.isArray(context?.history) ? context.history.length : 0),
+      favoritos: pick(context?.favorites),
+      favoritosTotal: Number.isFinite(Number(context?.favoritesTotal)) ? Number(context.favoritesTotal) : (Array.isArray(context?.favorites) ? context.favorites.length : 0)
     },
     conversacionPrevia: (Array.isArray(context?.historyTurns) ? context.historyTurns.slice(-6) : []).map(m => ({ role: m.role === 'dj' ? 'DJ' : 'usuario', text: clean(m.text, 200) }))
   });

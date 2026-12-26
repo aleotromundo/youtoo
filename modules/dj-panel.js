@@ -381,7 +381,15 @@
             return { type: 'add', query, candidates: getCandidates() };
         }
         if (/dale\s+play|reproduc|pon[eé]|cambi[aá]|arm[aá]|prepar[aá]|sorprend|m[aá]s energ|tranquil|parecid/.test(lower)) {
-            const query = lower.match(/(?:dale\s+play|pon(?:e|é|eme)?|reproduc(?:e|í|ime)?|quiero\s+escuchar)\s+(?:a\s+|el\s+|la\s+)?(.+)/i)?.[1]?.trim() || '';
+            // El verbo puede venir al final ("Radiohead poné"): si el regex con verbo adelante
+            // no captura nada útil, se limpia el verbo de cualquier posición y queda la consulta.
+            let query = lower.match(/(?:dale\s+play|pon(?:e|é|eme)?|reproduc(?:e|í|ime)?|quiero\s+escuchar)\s+(?:a\s+|el\s+|la\s+)?(.+)/i)?.[1]?.trim() || '';
+            const cleanQuery = value => String(value || '')
+                .replace(/\b(?:dale\s+play|pon[eé]|poneme|reproduc[eé]|reproducime|toc[aá]|escuchar|quiero\s+escuchar)\b/g, ' ')
+                .replace(/^(?:a|el|la|un|una|algo)\s+/i, '')
+                .replace(/\s+/g, ' ').trim().replace(/[.,!¡?]+$/g, '').trim();
+            if (!cleanQuery(query)) query = cleanQuery(raw);
+            else query = cleanQuery(query);
             const generic = /^(algo|una|un|más energía|mas energia|tranquilo|tranquila|parecido|sorprendeme)$/i.test(query);
             return { type: 'radio', query: generic ? '' : query, candidates: getCandidates() };
         }
@@ -457,8 +465,10 @@
                     const timeout = setTimeout(() => controller.abort(), 30000);
                     const djContext = { current: current ? { title: current.title, artist: current.artist } : null, queueSize: visibleQueue().length,
                         queue: visibleQueue().slice(0, 12).map(s => ({ title: s.title, artist: s.artist })),
-                        history: (() => { try { return (typeof readTaste === 'function' ? (readTaste().plays || []) : []).slice(0, 8).map(s => ({ title: s.title, artist: s.artist })); } catch (_) { return []; } })(),
-                        favorites: (() => { try { return (typeof readTaste === 'function' ? (readTaste().favorites || []) : []).slice(0, 8).map(s => ({ title: s.title, artist: s.artist })); } catch (_) { return []; } })(),
+                        history: (() => { try { return (typeof readTaste === 'function' ? (readTaste().plays || []) : []).slice(0, 30).map(s => ({ title: s.title, artist: s.artist })); } catch (_) { return []; } })(),
+                        historyTotal: (() => { try { return typeof readTaste === 'function' ? (readTaste().plays || []).length : 0; } catch (_) { return 0; } })(),
+                        favorites: (() => { try { return (typeof favorites !== 'undefined' && Array.isArray(favorites) ? favorites : []).slice(0, 12).map(s => ({ title: s.title, artist: s.artist })); } catch (_) { return []; } })(),
+                        favoritesTotal: (() => { try { return (typeof favorites !== 'undefined' && Array.isArray(favorites)) ? favorites.length : 0; } catch (_) { return 0; } })(),
                         playing: (typeof isPlaying !== 'undefined') ? !!isPlaying : null,
                         historyTurns: state.messages.slice(-6).map(m => ({ role: m.role, text: m.text.slice(0, 200) })) };
                     const response = await fetch('/api/dj', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal, body: JSON.stringify({ message: text, context: djContext }) });
