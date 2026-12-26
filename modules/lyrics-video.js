@@ -14,6 +14,8 @@ function lyricsTextKey(value) {
 }
 
 let lyricsTranslationMode = false;
+let lyricsSearchState = 'idle'; // idle | loading | found | notfound
+let lyricsSearchSongUrl = '';
 let lyricsTranslationLoading = false;
 let lyricsTranslationToken = 0;
 let lyricsMobileDockDismissed = false;
@@ -102,6 +104,44 @@ function plainLyricsFromRecord(track) {
     return synced.replace(/^\s*\[[^\]]+\]\s*/gm, '').replace(/\n{3,}/g, '\n\n').trim();
 }
 
+function setLyricsButtonsVisible(visible, label) {
+    const button = document.getElementById('lyricsToggleBtn');
+    const playerButton = document.getElementById('playerLyricsBtn');
+    const text = label || 'Ver letra';
+    if (button) {
+        button.hidden = !visible;
+        if (visible && !currentLyrics) button.innerHTML = `<i class="fas fa-music"></i> ${text}`;
+        else if (visible) button.innerHTML = `<i class="fas fa-music"></i> Ver letra`;
+        button.setAttribute('aria-expanded', 'false');
+    }
+    if (playerButton) {
+        playerButton.hidden = !visible;
+        playerButton.setAttribute('aria-expanded', 'false');
+        playerButton.title = visible ? text : 'Ver letra';
+        playerButton.setAttribute('aria-label', text);
+    }
+}
+
+function setLyricsSearchState(state, song) {
+    lyricsSearchState = state;
+    lyricsSearchSongUrl = song?.url || '';
+    const status = document.getElementById('lyricsToolbarStatus');
+    const content = document.getElementById('lyricsContent');
+    if (state === 'loading') {
+        setLyricsButtonsVisible(true, 'Buscando letra…');
+        if (status) status.textContent = 'Buscando letra…';
+        if (content) content.textContent = 'Buscando la letra de esta canción en las fuentes públicas…';
+    } else if (state === 'notfound') {
+        setLyricsButtonsVisible(true, 'Letra no encontrada');
+        if (status) status.textContent = 'Letra no encontrada en las fuentes públicas';
+        if (content) content.textContent = 'No encontramos la letra de esta canción en las fuentes públicas. Tocá el botón de letra para reintentar la búsqueda.';
+    } else if (state === 'idle') {
+        setLyricsButtonsVisible(false);
+        if (status) status.textContent = 'Letra verificada';
+        if (content) content.textContent = '';
+    }
+}
+
 function resetLyricsPanel() {
     lyricsRequestToken += 1;
     lyricsTranslationToken += 1;
@@ -125,8 +165,20 @@ function resetLyricsPanel() {
         overlay.setAttribute('aria-modal', 'true');
     }
     if (panel && home && panel.parentElement !== home) home.appendChild(panel);
-    if (button) { button.hidden = true; button.setAttribute('aria-expanded', 'false'); button.innerHTML = '<i class="fas fa-music"></i> Ver letra'; }
-    if (playerButton) { playerButton.hidden = true; playerButton.setAttribute('aria-expanded', 'false'); }
+    const upcoming = (typeof currentQueueSong === 'function') ? currentQueueSong() : null;
+    if (lyricsEligibleSong(upcoming)) {
+        lyricsSearchState = 'loading';
+        lyricsSearchSongUrl = upcoming.url || '';
+        if (button) { button.hidden = false; button.setAttribute('aria-expanded', 'false'); button.innerHTML = '<i class="fas fa-music"></i> Buscando letra…'; }
+        if (playerButton) { playerButton.hidden = false; playerButton.setAttribute('aria-expanded', 'false'); playerButton.title = 'Buscando letra…'; }
+        if (status) status.textContent = 'Buscando letra…';
+        if (content) content.textContent = 'Buscando la letra de esta canción en las fuentes públicas…';
+    } else {
+        lyricsSearchState = 'idle';
+        lyricsSearchSongUrl = '';
+        if (button) { button.hidden = true; button.setAttribute('aria-expanded', 'false'); button.innerHTML = '<i class="fas fa-music"></i> Ver letra'; }
+        if (playerButton) { playerButton.hidden = true; playerButton.setAttribute('aria-expanded', 'false'); }
+    }
     if (panel) panel.hidden = true;
     if (content) { content.textContent = ''; content.style.fontSize = ''; }
     if (status) status.textContent = 'Letra verificada';
@@ -149,6 +201,8 @@ function renderLyricsPanel(data, song) {
     if (!button || !status || !content || !source || !sourceLink) return false;
     currentLyrics = { ...data, resourceId: song.url };
     lyricsTranslationMode = false;
+    lyricsSearchState = 'found';
+    lyricsSearchSongUrl = song?.url || '';
     content.textContent = text;
     button.hidden = false;
     if (playerButton) playerButton.hidden = false;
@@ -163,14 +217,19 @@ function renderLyricsPanel(data, song) {
     return true;
 }
 
-async function loadVerifiedLyrics(song) {
+async function loadVerifiedLyrics(song, options = {}) {
     if (!lyricsEligibleSong(song)) return;
     const key = lyricsSongKey(song);
-    if (currentLyrics?.resourceId === song.url || lyricsLoadingKey === key) return;
+    if (currentLyrics?.resourceId === song.url) return;
+    if (lyricsLoadingKey === key && !options.force) return;
+    if (!options.force && lyricsSearchState === 'notfound' && lyricsSearchSongUrl === song.url) return;
     lyricsLoadingKey = key;
     const token = ++lyricsRequestToken;
-    const cached = readCachedLyrics(key);
-    if (cached) { renderLyricsPanel(cached, song); lyricsLoadingKey = ''; return; }
+    setLyricsSearchState('loading', song);
+    if (!options.force) {
+        const cached = readCachedLyrics(key);
+        if (cached) { renderLyricsPanel(cached, song); lyricsLoadingKey = ''; return; }
+    }
     const params = new URLSearchParams({ title: lyricsTrackTitle(song), artist: lyricsArtistName(song) });
     const duration = Number(song.duration);
     if (Number.isFinite(duration) && duration > 0) params.set('duration', String(Math.round(duration)));
@@ -178,20 +237,53 @@ async function loadVerifiedLyrics(song) {
         const response = await fetch(`/api/lyrics?${params.toString()}`, { headers: { Accept: 'application/json' } });
         const data = await response.json().catch(() => null);
         if (token !== lyricsRequestToken || currentQueueSong()?.url !== song?.url) return;
-        if (!response.ok || !data?.found || !data?.verified) return;
+        if (!response.ok || !data?.found || !data?.verified) {
+            setLyricsSearchState('notfound', song);
+            return;
+        }
         writeLyricsCache(key, { data });
+        lyricsSearchState = 'found';
+        lyricsSearchSongUrl = song.url || '';
         renderLyricsPanel(data, song);
-    } catch (error) {}
+    } catch (error) {
+        if (token === lyricsRequestToken && currentQueueSong()?.url === song?.url) setLyricsSearchState('notfound', song);
+    }
     finally {
         if (lyricsLoadingKey === key) lyricsLoadingKey = '';
     }
+}
+
+function retryLyricsSearch() {
+    const song = (typeof currentQueueSong === 'function') ? currentQueueSong() : null;
+    if (!song || !lyricsEligibleSong(song)) return;
+    void loadVerifiedLyrics(song, { force: true });
 }
 
 function toggleLyricsPanel(forceOverlay = false, options = {}) {
     const button = document.getElementById('lyricsToggleBtn');
     const playerButton = document.getElementById('playerLyricsBtn');
     const panel = document.getElementById('lyricsPanel');
-    if (!button || button.hidden || !panel || !currentLyrics) return;
+    if (!button || button.hidden || !panel) return;
+    if (!currentLyrics) {
+        // Todavia no hay letra verificada: mostrar el panel con el estado actual y reintentar.
+        const song = currentQueueSong();
+        if (!song || !lyricsEligibleSong(song)) return;
+        panel.hidden = false;
+        const overlay = document.getElementById('lyricsOverlay');
+        const overlayHost = document.getElementById('lyricsOverlayPanelHost');
+        const useOverlayRetry = forceOverlay || !isVisualVideo(song);
+        if (useOverlayRetry && overlay && overlayHost) {
+            overlayHost.appendChild(panel);
+            overlay.hidden = false;
+            overlay.classList.remove('lyrics-overlay-mobile-dock');
+            overlay.setAttribute('aria-modal', 'true');
+        }
+        if (lyricsSearchState !== 'loading') setLyricsSearchState('loading', song);
+        retryLyricsSearch();
+        button.setAttribute('aria-expanded', 'true');
+        playerButton?.setAttribute('aria-expanded', 'true');
+        return;
+    }
     const show = panel.hidden;
     const song = currentQueueSong();
     const overlay = document.getElementById('lyricsOverlay');
