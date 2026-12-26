@@ -904,10 +904,12 @@ async function loadMoreChannelUploads(pageToken) {
 }
 
 function markYouTubeQuotaUnavailable() {
-    youtubeQuotaBlockedUntil = Date.now() + (60 * 60 * 1000);
+    // Cuota de YouTube: pausa corta de 5 min (antes 60 min dejaba la busqueda "muerta").
+    // Durante la pausa la app sigue con cache/reserva, Openverse/Jamendo y el historial.
+    youtubeQuotaBlockedUntil = Date.now() + (5 * 60 * 1000);
     if (!youtubeQuotaNoticeShown) {
         youtubeQuotaNoticeShown = true;
-        showToast('YouTube alcanzó su cuota temporalmente; mostramos resultados Libres', 'fa-circle-info');
+        showToast('YouTube alcanzó su cuota por ahora. Seguimos con resultados guardados y fuentes libres; reintenta en unos minutos.', 'fa-circle-info');
     }
 }
 
