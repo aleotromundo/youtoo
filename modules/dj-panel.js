@@ -231,7 +231,13 @@
                 try {
                     const controller = new AbortController();
                     const timeout = setTimeout(() => controller.abort(), 30000);
-                    const response = await fetch('/api/dj', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal, body: JSON.stringify({ message: text, context: { current: current ? { title: current.title, artist: current.artist } : null, queueSize: visibleQueue().length } }) });
+                    const djContext = { current: current ? { title: current.title, artist: current.artist } : null, queueSize: visibleQueue().length,
+                        queue: visibleQueue().slice(0, 12).map(s => ({ title: s.title, artist: s.artist })),
+                        history: (() => { try { return (typeof readTaste === 'function' ? (readTaste().plays || []) : []).slice(0, 8).map(s => ({ title: s.title, artist: s.artist })); } catch (_) { return []; } })(),
+                        favorites: (() => { try { return (typeof readTaste === 'function' ? (readTaste().favorites || []) : []).slice(0, 8).map(s => ({ title: s.title, artist: s.artist })); } catch (_) { return []; } })(),
+                        playing: (typeof isPlaying !== 'undefined') ? !!isPlaying : null,
+                        historyTurns: state.messages.slice(-6).map(m => ({ role: m.role, text: m.text.slice(0, 200) })) };
+                    const response = await fetch('/api/dj', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal, body: JSON.stringify({ message: text, context: djContext }) });
                     clearTimeout(timeout);
                     const data = await response.json();
                     if (data.message) replaceLastDjMessage(data.message);
