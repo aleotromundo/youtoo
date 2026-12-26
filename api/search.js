@@ -12,6 +12,40 @@ function respondYouTubeError(res, response, data) {
   });
 }
 
+function youTubeApiKeys() {
+  // Pool rotativo de claves de YouTube (solo servidor, nunca al navegador).
+  // Orden: YOUTUBE_API_KEYS (lista separada por comas) + YOUTUBE_API_KEY + _2.._9 numeradas.
+  // Cada clave es de un proyecto distinto: al agotar una, se sigue con la siguiente.
+  const values = [];
+  const push = value => {
+    const key = String(value || '').trim();
+    if (key && !values.includes(key)) values.push(key);
+  };
+  String(process.env.YOUTUBE_API_KEYS || '').split(',').forEach(push);
+  push(process.env.YOUTUBE_API_KEY);
+  for (let i = 2; i <= 9; i += 1) push(process.env[`YOUTUBE_API_KEY_${i}`]);
+  return values;
+}
+
+function isYouTubeQuotaError(response, data) {
+  if (!response?.ok && response?.status === 429) return true;
+  const reason = String(data?.error?.errors?.[0]?.reason || data?.error?.status || '').toLowerCase();
+  return /quota|ratelimitexceeded|dailylimit|userratelimitexceeded/.test(reason);
+}
+
+async function youTubeSearchWithFallbackKeys(buildParams, keys) {
+  // Prueba cada clave hasta que una responda bien; ante cuota, pasa a la siguiente.
+  let last = null;
+  for (const apiKey of keys) {
+    const params = buildParams(apiKey);
+    const result = await youtubeRequest('search', params);
+    last = { ...result, apiKey };
+    if (result.response.ok) return last;
+    if (!isYouTubeQuotaError(result.response, result.data)) return last;
+  }
+  return last;
+}
+
 function compactCache(res) {
   // Cinco minutos en navegador y hasta seis horas compartido para catálogos públicos.
   res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=21600, stale-while-revalidate=86400');
@@ -190,8 +224,9 @@ export default async function handler(req, res) {
 
   try {
     if (type === 'youtube') {
-      const apiKey = process.env.YOUTUBE_API_KEY;
-      if (!apiKey) return res.status(500).json({ error: { message: 'Falta la clave YOUTUBE_API_KEY en Vercel' } });
+      const apiKeys = youTubeApiKeys();
+      if (!apiKeys.length) return res.status(500).json({ error: { message: 'Falta la clave YOUTUBE_API_KEY en Vercel' } });
+      const apiKey = apiKeys[0];
 
       if (action === 'playlistItems') {
         const playlistId = String(req.query.playlistId || '').trim();
@@ -286,10 +321,15 @@ export default async function handler(req, res) {
         params.set('videoSyndicated', 'true');
       }
 
-      const { response, data } = await youtubeRequest('search', params);
+      const searched = await youTubeSearchWithFallbackKeys(currentKey => {
+        const retryParams = new URLSearchParams(params);
+        retryParams.set('key', currentKey);
+        return retryParams;
+      }, apiKeys);
+      const { response, data } = searched;
       if (!response.ok) return respondYouTubeError(res, response, data);
-      data.items = await enrichVideoItems(data.items, apiKey);
-      data.items = await enrichPlaylistItems(data.items, apiKey);
+      data.items = await enrichVideoItems(data.items, searched.apiKey || apiKey);
+      data.items = await enrichPlaylistItems(data.items, searched.apiKey || apiKey);
       compactCache(res);
       return res.status(200).json(data);
     }
