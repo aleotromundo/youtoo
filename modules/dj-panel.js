@@ -534,11 +534,28 @@
         const input = document.getElementById('djInput'); if (input) input.value = '';
         addMessage('user', text); state.busy = true; document.getElementById('djPanel')?.classList.add('is-busy');
         try {
+            // Si otro dispositivo es el reproductor activo, este equipo solo
+            // controla: lo que se elige acá tiene que sonar allá, no acá.
+            const djRemoteControl = () => {
+                try { return !!(typeof nowarfyAuthUser !== 'undefined' && nowarfyAuthUser && typeof nowarfyRemoteSession !== 'undefined' && nowarfyRemoteSession && typeof nowarfyRemoteIsPlayer !== 'undefined' && !nowarfyRemoteIsPlayer); } catch (_) { return false; }
+            };
+            const djPlaySong = async (song, startIndex = 0) => {
+                if (!song?.url) return false;
+                if (djRemoteControl() && typeof sendRemotePlaySongCommand === 'function') { await sendRemotePlaySongCommand(song, startIndex); return true; }
+                if (typeof startFreshRadioSession === 'function') return startFreshRadioSession(song, startIndex) !== false;
+                return false;
+            };
+            const djAddSong = async (song) => {
+                if (!song?.url) return false;
+                if (djRemoteControl() && typeof sendRemoteAddToQueueCommand === 'function') { await sendRemoteAddToQueueCommand(song); return true; }
+                if (typeof addToQueue === 'function') { await addToQueue(song); return true; }
+                return false;
+            };
+            const djRemoteSuffix = () => djRemoteControl() ? ' en el reproductor activo' : '';
             const quickMode = quickModeFor(text);
             if (quickMode) {
                 const picked = await pickQuick(quickMode);
-                if (picked?.song && typeof startFreshRadioSession === 'function') {
-                    startFreshRadioSession(picked.song, picked.song.sourceIndex ?? 0);
+                if (picked?.song && await djPlaySong(picked.song, picked.song.sourceIndex ?? 0)) {
                     addMessage('dj', picked.message);
                 } else if (picked?.song) {
                     addMessage('dj', picked.message);
@@ -557,10 +574,10 @@
             else if (intent.type === 'volume') { if (typeof setVolume === 'function' && intent.value !== null) setVolume(intent.value); else if (typeof adjustVolume === 'function' && intent.delta) adjustVolume(intent.delta); responseText = intent.value !== null ? `Volumen al ${Math.round(intent.value * 100)}%.` : intent.delta > 0 ? 'Subí el volumen.' : 'Bajé el volumen.'; }
             else if (intent.type === 'shuffle') { if (typeof toggleShuffle === 'function') toggleShuffle(); responseText = typeof shuffleMode !== 'undefined' && shuffleMode ? 'Activé el modo aleatorio.' : 'Desactivé el modo aleatorio.'; }
             else if (intent.type === 'remove') { const current = currentSong(); if (current?._qid && typeof removeFromQueue === 'function') { const qid = current._qid; if (typeof nextSong === 'function' && (Array.isArray(queue) ? queue.length : 0) > 1) nextSong(true); removeFromQueue(qid); responseText = `Saqué “${current.title || 'la pista actual'}” de la Playlist.`; } else responseText = 'No encontré una pista para sacar.'; }
-            else if (intent.type === 'history') { const song = findRequestedSong(intent.query) || (typeof readTaste === 'function' ? readTaste().plays?.[0] : null); if (song && typeof startFreshRadioSession === 'function') { startFreshRadioSession(song, song.sourceIndex ?? 0); responseText = `Reproduciendo desde tu historial: “${song.title}”.`; } else responseText = 'No encontré reproducciones en tu historial.'; }
+            else if (intent.type === 'history') { const song = findRequestedSong(intent.query) || (typeof readTaste === 'function' ? readTaste().plays?.[0] : null); if (song && await djPlaySong(song, song.sourceIndex ?? 0)) { responseText = `Reproduciendo desde tu historial: “${song.title}”${djRemoteSuffix()}.`; } else responseText = 'No encontré reproducciones en tu historial.'; }
             else if (intent.type === 'radio' || (intent.type === 'add' && intent.candidates.length)) {
-                if (intent.type === 'radio' && typeof startFreshRadioSession === 'function') { const song = await resolveRequestedSong(intent); if (song) { startFreshRadioSession(song, song.sourceIndex ?? 0); responseText = `Puse “${song.title}”${song.artist ? ` de ${song.artist}` : ''}.`; } else responseText = `No encontré una pista concreta para “${intent.query}”.`; }
-                else if (typeof addToQueue === 'function') { const song = intent.query ? await resolveRequestedSong(intent) : null; if (song) { await addToQueue(song); responseText = `Sumé “${song.title}” a tu Playlist.`; } else { for (const candidate of intent.candidates.slice(0, 3)) await addToQueue(candidate); responseText = `Sumé ${Math.min(3, intent.candidates.length)} pistas a tu Playlist.`; } }
+                if (intent.type === 'radio') { const song = await resolveRequestedSong(intent); if (song && await djPlaySong(song, song.sourceIndex ?? 0)) { responseText = `Puse “${song.title}”${song.artist ? ` de ${song.artist}` : ''}${djRemoteSuffix()}.`; } else responseText = `No encontré una pista concreta para “${intent.query}”.`; }
+                else { const song = intent.query ? await resolveRequestedSong(intent) : null; if (song) { const added = await djAddSong(song); responseText = added ? `Sumé “${song.title}” a tu Playlist${djRemoteSuffix()}.` : 'No pude sumar esa pista a la Playlist.'; } else { let addedCount = 0; for (const candidate of intent.candidates.slice(0, 3)) { if (await djAddSong(candidate)) addedCount += 1; } responseText = addedCount ? `Sumé ${addedCount} pistas a tu Playlist${djRemoteSuffix()}.` : 'No pude sumar pistas a la Playlist.'; } }
             } else if (intent.type === 'chat') {
                 const current = currentSong();
                 addMessage('dj', '…');

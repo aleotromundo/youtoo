@@ -344,6 +344,12 @@ async function resumeSongFromWelcome(song, sourceIdx = 0) {
 }
 
 async function addToQueue(song) {
+    // Si este equipo es solo control, la canción tiene que entrar a la cola
+    // del reproductor activo: no se agrega localmente en silencio.
+    if (nowarfyAuthUser && nowarfyRemoteSession && !nowarfyRemoteIsPlayer) {
+        await sendRemoteAddToQueueCommand(song);
+        return;
+    }
     const k = songKey(song);
     // La pista oculta tras "Vaciar" no figura en la lista, así que no cuenta como repetida.
     const onlyHiddenCopy = hiddenPlayingQid != null && queue.every(s => songKey(s) !== k || s._qid === hiddenPlayingQid);
