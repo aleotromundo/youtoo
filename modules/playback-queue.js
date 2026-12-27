@@ -235,10 +235,13 @@ function startFreshRadioSession(song, sourceIdx = 0, options = {}) {
 }
 
 async function selectSong(song, sourceIdx) {
-    // Si estamos en modo control remoto (no somos el reproductor), enviar comando al dispositivo activo
+    // Si estamos en modo control remoto (no somos el reproductor), enviar comando
+    // al dispositivo activo. Con "Sonar también acá" este equipo también suena
+    // como espejo, así que reproduce local y además manda la orden.
+    const mirroringHere = typeof nowarfyMirrorEnabled !== 'undefined' && nowarfyMirrorEnabled;
     if (nowarfyAuthUser && nowarfyRemoteSession && !nowarfyRemoteIsPlayer) {
         await sendRemotePlaySongCommand(song, 0);
-        return;
+        if (!mirroringHere) return;
     }
 
     if (queue.length > 0 || currentPlayingQid != null) {
@@ -317,10 +320,12 @@ function normalizeHiddenPlayingEntry() {
 }
 
 async function resumeSongFromWelcome(song, sourceIdx = 0) {
-    // Si estamos en modo control remoto, enviar al reproductor
+    // Si estamos en modo control remoto, enviar al reproductor (y sonar acá
+    // solo si está activado el espejo "Sonar también acá").
+    const mirroringHere = typeof nowarfyMirrorEnabled !== 'undefined' && nowarfyMirrorEnabled;
     if (nowarfyAuthUser && nowarfyRemoteSession && !nowarfyRemoteIsPlayer) {
         await sendRemotePlaySongCommand(song, sourceIdx);
-        return;
+        if (!mirroringHere) return;
     }
     
     setRadioQueueMode();
@@ -1462,6 +1467,13 @@ function createQueueRow(song, idx, virtual = false, position = idx) {
         <button type="button" class="queue-row-remove" title="Quitar de Playlist" aria-label="Quitar de Playlist"><i class="fas fa-xmark"></i></button>`;
     row.addEventListener('click', (e) => {
         if (e.target.closest('.queue-row-remove') || e.target.closest('.queue-row-block') || e.target.closest('.queue-drag-handle')) return;
+        // En un equipo control, tocar una pista de la Playlist la manda a sonar
+        // en el reproductor activo (salvo espejo activo, que también suena acá).
+        const mirroringHere = typeof nowarfyMirrorEnabled !== 'undefined' && nowarfyMirrorEnabled;
+        if (nowarfyAuthUser && nowarfyRemoteSession && !nowarfyRemoteIsPlayer) {
+            void sendRemotePlaySongCommand(song, 0);
+            if (!mirroringHere) return;
+        }
         playQueueAt(idx, { manual: true });
     });
     const blockButton = row.querySelector('.queue-row-block');

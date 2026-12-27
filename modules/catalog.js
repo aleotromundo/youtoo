@@ -2623,6 +2623,11 @@ function selectCatalogSong(song, sourceIdx = 0) {
     }
 
     const index = queue.findIndex(item => String(item.url) === String(song.url));
+    const mirroringHere = typeof nowarfyMirrorEnabled !== 'undefined' && nowarfyMirrorEnabled;
+    if (nowarfyAuthUser && nowarfyRemoteSession && !nowarfyRemoteIsPlayer && typeof sendRemotePlaySongCommand === 'function') {
+        void sendRemotePlaySongCommand(song, sourceIdx);
+        if (!mirroringHere) return;
+    }
     if (index >= 0) playQueueAt(index, { sourceIdx, focusVideo: true });
     else selectSong(song, sourceIdx);
 }
@@ -2703,6 +2708,15 @@ function renderOpenedPlaylist() {
 
 function startPrebuiltPlaylistPlayback(playlist, tracks, pageInfo = {}, nextPageToken = '', selectedUrl = '') {
     if (!playlist?.url || !tracks?.length) return false;
+    // En un equipo control, la playlist tiene que sonar en el reproductor
+    // activo: se manda la pista elegida (o la primera) y no se reproduce acá.
+    // Con "Sonar también acá" este equipo además suena como espejo.
+    const mirroringHere = typeof nowarfyMirrorEnabled !== 'undefined' && nowarfyMirrorEnabled;
+    if (nowarfyAuthUser && nowarfyRemoteSession && !nowarfyRemoteIsPlayer && typeof sendRemotePlaySongCommand === 'function') {
+        const chosen = (selectedUrl && tracks.find(item => String(item.url) === String(selectedUrl))) || tracks[0];
+        void sendRemotePlaySongCommand(chosen, chosen?.sourceIndex ?? 0);
+        if (!mirroringHere) return true;
+    }
     queuePlaybackMode = 'prebuilt_playlist';
     queuePlaylistContext = {
         playlistId: String(playlist.url), title: String(playlist.title || 'Lista de reproducción'),
