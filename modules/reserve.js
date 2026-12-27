@@ -23,7 +23,9 @@ function reserveStyleKey(song, seed = null) {
     return typeof getRadioStyle === 'function' ? getRadioStyle(seed || song) : 'music';
 }
 function normalizeReserveCandidate(song, { context = 'manual', seed = null, queryContext = '' } = {}) {
-    if (!song?.url || !['yt', 'mp3', 'freevideo'].includes(song.type)) return null;
+    // YouTube-only: no se guarda nada de Openverse/Jamendo en la reserva.
+    if (!song?.url || song.type !== 'yt') return null;
+    if (['openverse', 'jamendo'].includes(String(song.source || '').toLowerCase())) return null;
     const candidateKey = reserveCandidateKey(song);
     if (!candidateKey) return null;
     const styleKey = reserveStyleKey(song, seed);
@@ -102,7 +104,7 @@ async function readLocalReserveCandidates(limit = 120) {
         } catch (error) { resolve([]); }
     });
     return [...localItems, ...localFallback]
-        .filter(item => item?.url && item.status !== 'invalid' && item.status !== 'expired' && (!item.expiresAt || Number(item.expiresAt) > Date.now()))
+        .filter(item => item?.url && item.type === 'yt' && !['openverse', 'jamendo'].includes(String(item.source || '').toLowerCase()) && item.status !== 'invalid' && item.status !== 'expired' && (!item.expiresAt || Number(item.expiresAt) > Date.now()))
         .sort((a, b) => Number(a.lastUsedAt || 0) - Number(b.lastUsedAt || 0))
         .slice(0, limit);
 }
@@ -240,6 +242,7 @@ async function reserveGetCandidates({ styleKey = '', artist = '', source = '', l
     const style = String(styleKey || '').toLowerCase();
     const targetArtist = String(artist || '').toLowerCase();
     return items
+        .filter(item => item.type === 'yt' && !['openverse', 'jamendo'].includes(String(item.source || '').toLowerCase()))
         .filter(item => item.radioEligible && item.status !== 'invalid' && item.status !== 'expired')
         .filter(item => !source || item.source === source)
         .filter(item => !style || String(item.styleKey || '').toLowerCase() === style || String(item.styleKey || '').toLowerCase().includes(style))
@@ -297,6 +300,7 @@ async function reserveSearchCandidates(query, { styleKey = '', limit = 20, kind 
     return items.filter(item => {
         if (item.status === 'invalid' || item.status === 'expired') return false;
         if (item.expiresAt && Number(item.expiresAt) <= Date.now()) return false;
+        if (item.type !== 'yt' || ['openverse', 'jamendo'].includes(String(item.source || '').toLowerCase())) return false;
         const text = `${item.title || ''} ${item.artist || ''} ${item.description || ''}`.toLowerCase();
         const matchesQuery = !needle || text.includes(needle);
         const matchesStyle = !style || String(item.styleKey || '').toLowerCase().includes(style);

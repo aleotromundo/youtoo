@@ -1037,7 +1037,9 @@ async function fetchSimilarArtistTracks(seedSong, count) {
 }
 
 function isRadioMusicTrack(song) {
-    if (!song?.url || !['yt', 'mp3'].includes(song.type)) return false;
+    // YouTube-only: Jamendo/Openverse quedaron fuera (traían audios "Untitled" hablados).
+    if (!song?.url || song.type !== 'yt') return false;
+    if (['openverse', 'jamendo'].includes(String(song.source || '').toLowerCase())) return false;
     const text = `${song.title || ''} ${song.artist || ''} ${song.description || ''} ${song.genre || ''}`.toLowerCase();
     if (/audiobook|audio book|audiolibro|spoken word|narration|narrator|chapter|book reading|story|stories|lecture|podcast|interview|meditation|sleep music|children|bedtime|sound effect|foley|noise|ambient/.test(text)) return false;
     if (song.type === 'yt' && song.categoryId && String(song.categoryId) !== '10') return false;
@@ -1092,13 +1094,6 @@ async function buildAutomaticBatch(seed) {
         }
     }
 
-    if (remaining() > 0) {
-        appendUniqueSongs(await fetchOpenverseGenreTracks(seed, remaining()), added, QUEUE_BATCH, seed);
-    }
-
-    if (remaining() > 0) {
-        appendUniqueSongs(await fetchJamendoGenreTracks(seed, remaining()), added, QUEUE_BATCH, seed);
-    }
     if (remaining() > 0) {
         appendUniqueSongs(await fetchRelatedMusicTracks(remaining(), getRadioStyle(seed), seed), added, QUEUE_BATCH, seed);
     }

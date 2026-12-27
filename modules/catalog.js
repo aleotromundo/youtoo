@@ -1092,13 +1092,12 @@ function rememberFreeMusicTracks(tracks) {
 
 async function recoverFromTasteHistory(excludeQuery, requestId) {
     for (const query of getTasteDiscoveryQueries(excludeQuery)) {
-        const [youtubeResult, openverseResult] = await Promise.allSettled([
-            fetchYouTubeSearch(query, 'video,playlist,channel', { maxResults: 20, signal: activeSearchController?.signal }),
-            fetchOpenverseTracks(`${query} music`, 20, { signal: activeSearchController?.signal })
+        const [youtubeResult] = await Promise.allSettled([
+            fetchYouTubeSearch(query, 'video,playlist,channel', { maxResults: 20, signal: activeSearchController?.signal })
         ]);
         if (requestId !== activeSearchRequestId) return true;
         const videos = youtubeResult.status === 'fulfilled' ? youtubeResult.value || [] : [];
-        const openverse = openverseResult.status === 'fulfilled' ? openverseResult.value || [] : [];
+        const openverse = [];
         if (!videos.length && !openverse.length) continue;
         if (videos.length) renderYouTubeSearchResults(videos, query);
         if (openverse.length) renderOpenverseSearchResults(openverse, query);
@@ -1156,17 +1155,14 @@ async function loadMoreSearchResults() {
     const button = document.getElementById('searchMoreButton');
     if (button) { button.disabled = true; button.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Cargando más resultados...'; }
     try {
-        const [youtubeResult, openverseResult] = await Promise.allSettled([
+        const [youtubeResult] = await Promise.allSettled([
             state.youtubeNextPageToken
                 ? fetchYouTubeSearch(state.query, channelFilter ? 'video,playlist' : 'video,playlist,channel', { channelId: channelFilter?.id, maxResults: 50, pageToken: state.youtubeNextPageToken, reserveContext: 'manual', signal: activeSearchController?.signal })
-                : Promise.resolve([]),
-            state.openverseHasMore
-                ? fetchOpenverseTracks(state.openverseQuery, 20, { page: state.openversePage + 1, reserveContext: 'manual', seed: { artist: state.query, title: state.query }, signal: activeSearchController?.signal })
                 : Promise.resolve([])
         ]);
         if (state.query !== searchQuery || activeSearchPagination !== state || state.requestId !== activeSearchRequestId) return;
         const nextYouTube = youtubeResult.status === 'fulfilled' ? youtubeResult.value || [] : [];
-        const nextOpenverse = openverseResult.status === 'fulfilled' ? openverseResult.value || [] : [];
+        const nextOpenverse = [];
         state.youtubeResults = mergeSearchResults([...state.youtubeResults, ...nextYouTube]);
         state.openverseResults = mergeSearchResults([...state.openverseResults, ...nextOpenverse]);
         state.youtubeNextPageToken = String(nextYouTube.nextPageToken || '').trim();
@@ -1205,31 +1201,25 @@ async function performSmartSearch(query, options = {}) {
     try {
         const localCandidates = await reserveSearchCandidates(query, { limit: 20 });
         if (requestId !== activeSearchRequestId) return;
-        const knownPool = [...(queue || []), ...(currentList || []), ...(homeVideos || []), ...(homeMusicVideos || []), ...(homeMusic || [])];
+        const knownPool = [...(queue || []), ...(currentList || []), ...(homeVideos || []), ...(homeMusicVideos || [])];
         const queryNeedle = String(query || '').toLowerCase().trim();
         const sessionCandidates = knownPool.filter(song => {
             if (!song?.url) return false;
             const text = `${song.title || ''} ${song.artist || ''} ${song.description || ''}`.toLowerCase();
             return text.includes(queryNeedle);
         });
-        const localSongs = [...localCandidates.map(candidate => ({ ...candidate, _fromReserve: true })), ...sessionCandidates].filter((song, index, all) => {
+        const localSongs = [...localCandidates.map(candidate => ({ ...candidate, _fromReserve: true })), ...sessionCandidates].filter(song => song?.type === 'yt' && !['openverse', 'jamendo'].includes(String(song.source || '').toLowerCase())).filter((song, index, all) => {
             const key = songKey(song);
             return all.findIndex(other => songKey(other) === key) === index;
         });
-        const openverseQuery = channelFilter ? query : `${query} music`;
-        const [youtubeResult, openverseResult, jamendoResult] = await Promise.allSettled([
+        const [youtubeResult] = await Promise.allSettled([
             channelFilter
                 ? fetchYouTubeSearch(query, 'video,playlist', { channelId: channelFilter.id, maxResults: 50, signal: activeSearchController.signal })
-                : fetchYouTubeSearch(query, 'video,playlist,channel', { maxResults: 50, signal: activeSearchController.signal }),
-            fetchOpenverseTracks(openverseQuery, 20, { page: 1, reserveContext: 'manual', seed: { artist: query, title: query }, signal: activeSearchController.signal }),
-            channelFilter ? Promise.resolve([]) : fetchJamendoTracks(query, 15, { signal: activeSearchController.signal })
+                : fetchYouTubeSearch(query, 'video,playlist,channel', { maxResults: 50, signal: activeSearchController.signal })
         ]);
         if (requestId !== activeSearchRequestId) return;
         const fresh = youtubeResult.status === 'fulfilled' ? youtubeResult.value || [] : [];
-        const openverseTracks = mergeSearchResults([
-            ...(openverseResult.status === 'fulfilled' ? openverseResult.value || [] : []),
-            ...(jamendoResult.status === 'fulfilled' ? jamendoResult.value || [] : [])
-        ]);
+        const openverseTracks = [];
         const merged = mergeSearchResults([...localSongs, ...fresh]);
         activeSearchPagination.youtubeResults = merged;
         activeSearchPagination.youtubeNextPageToken = String(fresh.nextPageToken || '').trim();
@@ -1279,6 +1269,8 @@ function clearChannelFilter() {
 
 // Jamendo: música libre (CC) desde nuestro servidor, que guarda la clave JAMENDO_CLIENT_ID.
 async function fetchJamendoTracks(query, limit = 15, options = {}) {
+    // YouTube-only: Jamendo quedó fuera de la app.
+    return [];
     const text = String(query || '').trim();
     if (!text) return [];
     try {
@@ -1355,6 +1347,8 @@ async function fetchCommonsAudioTracks(query, limit = 15, options = {}) {
 }
 
 async function fetchOpenverseTracks(query, limit = 20, options = {}) {
+    // YouTube-only: Openverse/Jamendo quedaron fuera de la app.
+    return [];
     const page = Math.max(1, Number(options.page || 1));
     const boundedLimit = Math.min(Math.max(limit, 1), 20);
     const cacheKey = catalogCacheKey('openverse', { query: String(query || '').trim().toLowerCase(), page, limit: boundedLimit, radioOnly: Boolean(options.radioOnly) });
@@ -1563,7 +1557,7 @@ function restoreCatalogCache() {
         homeVideos = uniqueMediaByUrl(cached.videos || [], 24);
         homeMusicVideos = uniqueMediaByUrl(musicalVideoPool(cached.musicVideos || cached.videos || []), 24);
         homePlaylists = uniqueMediaByUrl(cached.playlists || [], 20);
-        homeMusic = uniqueMediaByUrl(cached.music || [], 24);
+        homeMusic = [];
         return homeVideos.length + homeMusicVideos.length + homePlaylists.length + homeMusic.length > 0;
     } catch (e) { return false; }
 }
@@ -1591,7 +1585,7 @@ async function loadHomeCatalogSources() {
     if (!fromCache) {
         const localReserve = await readLocalReserveCandidates(120);
         const reservedVideos = localReserve.filter(item => item.type === 'yt' || item.resourceKind === 'youtube#video');
-        const reservedAudio = localReserve.filter(item => item.type === 'mp3');
+        const reservedAudio = [];
         const catalogVideos = uniqueMediaByUrl([...reservedVideos, ...EMERGENCY_VIDEO_CATALOG], 48);
         homeVideos = catalogVideos.slice(0, 24);
         homeMusicVideos = uniqueMediaByUrl(musicalVideoPool(catalogVideos), 24);
@@ -2328,6 +2322,8 @@ function renderLibraryHub() {
 }
 
 async function appendFreeMusicCollections() {
+    // YouTube-only: ya no se cargan colecciones de Openverse.
+    return [];
     const settled = await Promise.allSettled(FREE_MUSIC_COLLECTIONS.map(collection => fetchFreeMusicCollection(collection)));
     const rows = settled.map((result, index) => ({ collection: FREE_MUSIC_COLLECTIONS[index], tracks: result.status === 'fulfilled' ? result.value : [] }))
         .filter(row => row.tracks.length);
@@ -2464,20 +2460,13 @@ async function showSection(section, options = {}) {
         return;
     }
     if (section === 'music') {
-        const expandedFreeMusic = await appendFreeMusicCollections();
+        const expandedFreeMusic = [];
         navigateWithTransition(() => {
-            const savedFreeMusic = readFreeMusicLibrary();
-            currentList = [...homeMusicVideos, ...homeMusic, ...savedFreeMusic];
+            const savedFreeMusic = [];
+            try { localStorage.removeItem(FREE_MUSIC_LIBRARY_KEY); } catch (_) {}
+            currentList = [...homeMusicVideos];
             if (homeMusicVideos.length) renderGrid(homeMusicVideos, 'Música de YouTube', "<i class='fab fa-youtube'></i>");
-            if (homeMusic.length) renderGrid(homeMusic, 'Música libre complementaria', "<i class='fas fa-headphones'></i>");
-            const freeMusic = uniqueMediaByUrl([...savedFreeMusic, ...expandedFreeMusic], 160);
-            if (freeMusic.length) renderLibraryRail(freeMusic, 'Tu música libre guardada', "<i class='fas fa-bookmark'></i>", false, {
-                hint: 'Openverse y Jamendo · guardada en este dispositivo',
-                showControls: true,
-                className: 'free-music-rail saved-free-music-rail'
-            });
-            currentList = uniqueMediaByUrl([...homeMusicVideos, ...homeMusic, ...freeMusic], 180);
-            if (!homeMusicVideos.length && !homeMusic.length && !freeMusic.length) renderEmptyState('No hay música disponible ahora', 'Probá buscar un artista o tema.');
+            if (!homeMusicVideos.length) renderEmptyState('No hay música disponible ahora', 'Probá buscar un artista o tema.');
         });
     }
 }

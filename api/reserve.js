@@ -1,8 +1,8 @@
-const ALLOWED_SOURCES = new Set(['youtube', 'openverse', 'commons', 'jamendo']);
+const ALLOWED_SOURCES = new Set(['youtube', 'commons']);
 const ALLOWED_MEDIA_TYPES = new Set(['yt', 'mp3', 'freevideo']);
 const MAX_BATCH = 100;
 const MAX_LIMIT = 50;
-const ALLOWED_QUERY_SOURCES = new Set(['youtube', 'openverse', 'commons']);
+const ALLOWED_QUERY_SOURCES = new Set(['youtube', 'commons']);
 
 function json(res, status, payload, headers = {}) {
   Object.entries({ 'Content-Type': 'application/json; charset=utf-8', ...headers }).forEach(([key, value]) => res.setHeader(key, value));

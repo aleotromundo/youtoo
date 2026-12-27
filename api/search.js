@@ -365,6 +365,8 @@ export default async function handler(req, res) {
     }
 
     if (type === 'jamendo') {
+      // YouTube-only: Jamendo quedó fuera de la app.
+      return res.status(410).json({ error: { source: 'jamendo', message: 'Jamendo ya no está disponible en YouToo' } });
       const clientId = String(process.env.JAMENDO_CLIENT_ID || '').trim();
       if (!clientId) {
         return res.status(503).json({ error: { source: 'jamendo', code: 'missing_client_id', message: 'Jamendo está preparado pero requiere JAMENDO_CLIENT_ID en Vercel' } });
@@ -394,6 +396,8 @@ export default async function handler(req, res) {
     }
 
     if (type === 'openverse') {
+      // YouTube-only: Openverse quedó fuera de la app.
+      return res.status(410).json({ error: { source: 'openverse', message: 'Openverse ya no está disponible en YouToo' } });
       const clientId = process.env.OPENVERSE_CLIENT_ID;
       const clientSecret = process.env.OPENVERSE_CLIENT_SECRET;
       if (!query || typeof query !== 'string') return res.status(400).json({ error: { source: 'openverse', message: 'Falta el término de búsqueda' } });
