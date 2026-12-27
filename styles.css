@@ -1251,3 +1251,8 @@ body.mode-classic .nowarfy-account-circle::after { border-color: #111318; }
 .blocked-artist-copy span { color: #c9a3ad; font-size: .74rem; margin-top: 2px; }
 .blocked-artists-empty { display: flex; gap: 10px; align-items: flex-start; margin-top: 16px; padding: 14px; border: 1px solid rgba(94,234,212,.2); border-radius: 12px; color: #a9a9c2; font-size: .84rem; line-height: 1.5; }
 .blocked-artists-empty i { color: #5eead4; margin-top: 2px; }
+
+/* Ícono de prohibido: círculo rojo con diagonal (🚫), nunca el regular que queda cuadrado. */
+.card-block i.fa-ban, .song-row-block i.fa-ban, .queue-row-block i.fa-ban, .player-block-btn i.fa-ban, .blocked-artist-icon i.fa-ban { color: #ff3b30; }
+.card-block:not(.active) i.fa-ban, .song-row-block:not(.active) i.fa-ban, .queue-row-block:not(.active) i.fa-ban, .player-block-btn:not(.active) i.fa-ban { opacity: .75; }
+.nowarfy-nav-groups .fa-ban { color: #ff3b30; }

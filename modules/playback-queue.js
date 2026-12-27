@@ -1457,7 +1457,7 @@ function createQueueRow(song, idx, virtual = false, position = idx) {
         </div>
         ${isPlayingRow ? '<i class="fas fa-volume-up queue-playing-icon" title="Sonando ahora"></i>' : ''}
         <span class="queue-row-time">${song.uploading ? 'subiendo…' : formatQueueDuration(song.duration)}</span>
-        <button type="button" class="queue-row-block${typeof isSongArtistBlocked === 'function' && isSongArtistBlocked(song) ? ' active' : ''}" title="No reproducir a este artista" aria-label="No reproducir a este artista" aria-pressed="${typeof isSongArtistBlocked === 'function' && isSongArtistBlocked(song)}"><i class="${typeof isSongArtistBlocked === 'function' && isSongArtistBlocked(song) ? 'fas' : 'far'} fa-ban"></i></button>
+        <button type="button" class="queue-row-block${typeof isSongArtistBlocked === 'function' && isSongArtistBlocked(song) ? ' active' : ''}" title="No reproducir a este artista" aria-label="No reproducir a este artista" aria-pressed="${typeof isSongArtistBlocked === 'function' && isSongArtistBlocked(song)}"><i class="${typeof isSongArtistBlocked === 'function' && isSongArtistBlocked(song) ? 'fas' : 'fas'} fa-ban"></i></button>
         <button type="button" class="queue-row-remove" title="Quitar de Playlist" aria-label="Quitar de Playlist"><i class="fas fa-xmark"></i></button>`;
     row.addEventListener('click', (e) => {
         if (e.target.closest('.queue-row-remove') || e.target.closest('.queue-row-block') || e.target.closest('.queue-drag-handle')) return;

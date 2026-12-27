@@ -607,7 +607,7 @@ function syncBlockedArtistControl(control, song) {
     control.setAttribute('aria-label', label);
     if (identity) control.dataset.blockArtistKey = identity.key;
     const icon = control.querySelector('i');
-    if (icon) icon.className = active ? 'fas fa-ban' : 'far fa-ban';
+    if (icon) icon.className = active ? 'fas fa-ban' : 'fas fa-ban';
 }
 
 function refreshBlockedArtistControls(song) {
