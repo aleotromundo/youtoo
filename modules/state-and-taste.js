@@ -113,7 +113,7 @@ const TASTE_STORAGE_KEY = 'youtoo_taste_v1';
 const NOWARFY_TASTE_TABLE = 'nowarfy_user_taste';
 let nowarfyTasteSyncTimer = null;
 let nowarfyTasteSyncInFlight = false;
-const EMPTY_TASTE = Object.freeze({ version: 3, personalization: true, searches: [], plays: [], channels: [], playlists: [] });
+const EMPTY_TASTE = Object.freeze({ version: 3, personalization: true, searches: [], plays: [], channels: [], playlists: [], blockedArtists: [] });
 
 // Son `let` porque el visualizador puede necesitar reemplazar el elemento cuando
 // una pista sin CORS quedaría en silencio al pasar por Web Audio.
@@ -304,9 +304,10 @@ function readTaste() {
             searches: Array.isArray(saved?.searches) ? saved.searches.filter(item => typeof item === 'string') : [],
             plays: Array.isArray(saved?.plays) ? saved.plays.filter(item => item && typeof item.title === 'string') : [],
             channels: Array.isArray(saved?.channels) ? saved.channels.filter(item => item && typeof item.id === 'string') : [],
-            playlists: Array.isArray(saved?.playlists) ? saved.playlists.filter(item => item && typeof item.id === 'string') : []
+            playlists: Array.isArray(saved?.playlists) ? saved.playlists.filter(item => item && typeof item.id === 'string') : [],
+            blockedArtists: Array.isArray(saved?.blockedArtists) ? saved.blockedArtists.filter(item => item && (item.key || item.name)) : []
         };
-    } catch { return { ...EMPTY_TASTE, searches: [], plays: [], channels: [], playlists: [] }; }
+    } catch { return { ...EMPTY_TASTE, searches: [], plays: [], channels: [], playlists: [], blockedArtists: [] }; }
 }
 
 function writeTaste(taste) {
@@ -352,17 +353,24 @@ async function syncNowarfyTaste() {
     nowarfyTasteSyncInFlight = true;
     try {
         const taste = readTaste();
-        const { error } = await nowarfySupabase
+        const basePayload = {
+            user_id: nowarfyAuthUser.id,
+            plays: taste.plays || [],
+            searches: taste.searches || [],
+            channels: taste.channels || [],
+            playlists: taste.playlists || [],
+            favorites: favorites || [],
+            updated_at: new Date().toISOString()
+        };
+        let { error } = await nowarfySupabase
             .from(NOWARFY_TASTE_TABLE)
-            .upsert({
-                user_id: nowarfyAuthUser.id,
-                plays: taste.plays || [],
-                searches: taste.searches || [],
-                channels: taste.channels || [],
-                playlists: taste.playlists || [],
-                favorites: favorites || [],
-                updated_at: new Date().toISOString()
-            }, { onConflict: 'user_id' });
+            .upsert({ ...basePayload, blocked_artists: taste.blockedArtists || [] }, { onConflict: 'user_id' });
+        // Si la columna todavía no existe en Supabase, se reintenta sin ella para no romper el resto de la sincronización.
+        if (error && /blocked_artists|schema cache/i.test(String(error.message || ''))) {
+            ({ error } = await nowarfySupabase
+                .from(NOWARFY_TASTE_TABLE)
+                .upsert(basePayload, { onConflict: 'user_id' }));
+        }
         if (error) console.error('Error sincronizando historial:', error);
     } finally {
         nowarfyTasteSyncInFlight = false;
@@ -391,12 +399,30 @@ async function loadNowarfyTaste() {
         const localTaste = readTaste();
         const uniquePlays = mergeRecentTasteEntries(localTaste.plays, data.plays);
 
+        // Los artistas bloqueados se leen en una consulta aparte: si la columna
+        // todavía no existe, el resto del historial igual carga.
+        let remoteBlockedArtists = [];
+        try {
+            const { data: blockedData } = await nowarfySupabase
+                .from(NOWARFY_TASTE_TABLE)
+                .select('blocked_artists')
+                .eq('user_id', nowarfyAuthUser.id)
+                .maybeSingle();
+            if (Array.isArray(blockedData?.blocked_artists)) remoteBlockedArtists = blockedData.blocked_artists;
+        } catch (_) {}
+        const mergedBlockedArtists = Array.from(new Map(
+            [...(localTaste.blockedArtists || []), ...remoteBlockedArtists]
+                .filter(item => item && (item.key || item.name))
+                .map(item => [normalizeBlockedArtistKey(item.key || item.name), item])
+        ).values());
+
         const mergedTaste = {
             ...localTaste,
             plays: uniquePlays,
             searches: Array.from(new Set([...(localTaste.searches || []), ...(data.searches || [])])).slice(0, 12),
             channels: Array.from(new Map([...(localTaste.channels || []), ...(data.channels || [])].map(item => [item.id, item])).values()),
-            playlists: Array.from(new Map([...(localTaste.playlists || []), ...(data.playlists || [])].map(item => [item.id, item])).values())
+            playlists: Array.from(new Map([...(localTaste.playlists || []), ...(data.playlists || [])].map(item => [item.id, item])).values()),
+            blockedArtists: mergedBlockedArtists
         };
 
         const mergedFavorites = Array.from(new Map([...(favorites || []), ...(data.favorites || [])].map(item => [item.url || `${item.title}|${item.artist}`, item])).values());
@@ -415,6 +441,8 @@ async function loadNowarfyTaste() {
                 if (typeof renderHomeFeed === 'function') renderHomeFeed();
             } else if (['favorites', 'history', 'taste', 'playlists', 'channels'].includes(activeBrowseMode)) {
                 showSection(activeBrowseMode, { silent: true });
+            } else if (activeBrowseMode === 'blocked') {
+                showSection('blocked', { silent: true });
             }
         }
     } catch (error) {
@@ -504,6 +532,168 @@ function rememberPlaylist(playlist) {
     };
     taste.playlists = rememberUnique(taste.playlists, entry, item => item.id);
     writeTaste(taste);
+}
+
+// --- Artistas bloqueados: no se reproducen en automático, pero nunca se borran de las listas ---
+function normalizeBlockedArtistKey(value) {
+    return String(value || '')
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .toLocaleLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+function blockedArtistIdentity(song) {
+    const name = String(song?.artist || song?.channelTitle || '').trim();
+    const key = normalizeBlockedArtistKey(name);
+    if (!key) return null;
+    return { key, name, channelId: String(song?.channelId || '') };
+}
+
+function blockedArtistKeyOf(entry) {
+    return normalizeBlockedArtistKey(entry?.key || entry?.name || '');
+}
+
+function getBlockedArtists() {
+    return (readTaste().blockedArtists || []).filter(item => item && (item.key || item.name));
+}
+
+function isSongArtistBlocked(song) {
+    const identity = blockedArtistIdentity(song);
+    if (!identity) return false;
+    return getBlockedArtists().some(item => {
+        if (item.channelId && identity.channelId && String(item.channelId) === identity.channelId) return true;
+        return blockedArtistKeyOf(item) === identity.key;
+    });
+}
+
+function blockArtistFromSong(song) {
+    const identity = blockedArtistIdentity(song);
+    if (!identity) { showToast('No encontramos el artista de esta canción', 'fa-triangle-exclamation'); return false; }
+    const taste = readTaste();
+    taste.blockedArtists = Array.isArray(taste.blockedArtists) ? taste.blockedArtists : [];
+    const already = taste.blockedArtists.some(item => blockedArtistKeyOf(item) === identity.key
+        || (item.channelId && identity.channelId && String(item.channelId) === identity.channelId));
+    if (!already) taste.blockedArtists.unshift({ ...identity, at: Date.now() });
+    writeTaste(taste);
+    // Con la playlist nativa de YouTube el avance lo maneja el propio reproductor:
+    // al bloquear un artista pasamos a controlarla desde acá para poder saltear.
+    if (typeof queuePlaybackMode !== 'undefined' && queuePlaybackMode === 'prebuilt_playlist' && typeof queuePlaylistContext !== 'undefined' && queuePlaylistContext) {
+        queuePlaylistContext.nativePlayback = false;
+        if (typeof persistQueueMode === 'function') persistQueueMode();
+    }
+    showToast(`No voy a reproducir más a ${identity.name}; sus canciones siguen en tus listas`, 'fa-ban');
+    return true;
+}
+
+function unblockArtist(keyOrEntry) {
+    const key = typeof keyOrEntry === 'string' ? normalizeBlockedArtistKey(keyOrEntry) : blockedArtistKeyOf(keyOrEntry);
+    const channelId = typeof keyOrEntry === 'object' ? String(keyOrEntry?.channelId || '') : '';
+    if (!key && !channelId) return false;
+    const taste = readTaste();
+    taste.blockedArtists = (taste.blockedArtists || []).filter(item =>
+        blockedArtistKeyOf(item) !== key && !(channelId && String(item.channelId || '') === channelId));
+    writeTaste(taste);
+    showToast('Artista desbloqueado: vuelve a reproducirse', 'fa-circle-check');
+    return true;
+}
+
+function syncBlockedArtistControl(control, song) {
+    if (!control || !song) return;
+    const identity = blockedArtistIdentity(song);
+    const active = isSongArtistBlocked(song);
+    control.classList.toggle('active', active);
+    control.setAttribute('aria-pressed', String(active));
+    const label = active ? `Permitir a ${identity?.name || 'este artista'}` : `No reproducir a ${identity?.name || 'este artista'}`;
+    control.title = label;
+    control.setAttribute('aria-label', label);
+    if (identity) control.dataset.blockArtistKey = identity.key;
+    const icon = control.querySelector('i');
+    if (icon) icon.className = active ? 'fas fa-ban' : 'far fa-ban';
+}
+
+function refreshBlockedArtistControls(song) {
+    const identity = blockedArtistIdentity(song);
+    if (identity) {
+        try {
+            document.querySelectorAll(`[data-block-artist-key="${CSS.escape(identity.key)}"]`)
+                .forEach(control => syncBlockedArtistControl(control, song));
+        } catch (_) {}
+    }
+    if (typeof updateBlockedArtistButton === 'function') {
+        updateBlockedArtistButton(typeof currentQueueSong === 'function' ? currentQueueSong() : song);
+    }
+}
+
+function toggleArtistBlock(song, control = null) {
+    if (!song) return false;
+    const wasBlocked = isSongArtistBlocked(song);
+    if (wasBlocked) unblockArtist(blockedArtistIdentity(song));
+    else if (!blockArtistFromSong(song)) return false;
+    refreshBlockedArtistControls(song);
+    if (control && !control.isConnected) syncBlockedArtistControl(control, song);
+    if (!wasBlocked && typeof currentQueueSong === 'function' && typeof nextSong === 'function') {
+        const current = currentQueueSong();
+        const identity = blockedArtistIdentity(song);
+        const sameArtist = !!current && !!identity && (
+            blockedArtistIdentity(current)?.key === identity.key
+            || (!!current.channelId && !!song.channelId && String(current.channelId) === String(song.channelId)));
+        if (sameArtist) {
+            const remoteControl = typeof nowarfyAuthUser !== 'undefined' && !!nowarfyAuthUser
+                && typeof nowarfyRemoteSession !== 'undefined' && !!nowarfyRemoteSession && !nowarfyRemoteIsPlayer;
+            const advanced = nextSong(remoteControl);
+            if (!advanced && !remoteControl && typeof recoverAutomaticQueue === 'function' && typeof currentPlayingQid !== 'undefined' && currentPlayingQid != null) {
+                void recoverAutomaticQueue(currentPlayingQid);
+            }
+        }
+    }
+    if (typeof activeBrowseMode !== 'undefined' && activeBrowseMode === 'blocked' && typeof showSection === 'function') {
+        showSection('blocked', { silent: true });
+    }
+    return !wasBlocked;
+}
+
+function updateBlockedArtistButton(song) {
+    const button = document.getElementById('blockArtistBtn');
+    if (!button) return;
+    button.disabled = !song;
+    if (!song) {
+        button.classList.remove('active');
+        button.setAttribute('aria-pressed', 'false');
+        return;
+    }
+    syncBlockedArtistControl(button, song);
+}
+
+function toggleBlockCurrentArtist() {
+    const song = typeof currentQueueSong === 'function' ? currentQueueSong() : null;
+    if (!song) { showToast('No hay una canción sonando', 'fa-ban'); return; }
+    toggleArtistBlock(song, document.getElementById('blockArtistBtn'));
+}
+
+function renderBlockedArtists() {
+    const blocked = getBlockedArtists();
+    navigateWithTransition(() => {
+        const container = document.getElementById('dynamicSections');
+        currentList = [];
+        document.getElementById('loader').style.display = 'none';
+        const rows = blocked.map(item => `
+            <div class="blocked-artist-row">
+                <span class="blocked-artist-icon"><i class="fas fa-ban"></i></span>
+                <span class="blocked-artist-copy">
+                    <strong>${escapeHtml(item.name || item.key)}</strong>
+                    <span>No se reproduce en automático · sigue visible en tus listas e historial</span>
+                </span>
+                <button type="button" class="taste-action" data-unblock-artist="${escapeHtml(blockedArtistKeyOf(item))}" aria-label="Desbloquear ${escapeHtml(item.name || item.key)}">Desbloquear</button>
+            </div>`).join('');
+        container.innerHTML = `
+            <section class="taste-data-panel blocked-artists-panel" aria-label="Artistas bloqueados">
+                <h2>Artistas bloqueados</h2>
+                <p>Estos artistas no suenan cuando la reproducción avanza sola, en radio, aleatorio o con el DJ. Sus canciones no se borran: siguen en tu Playlist, favoritos e historial, y si tocás una canción suya a mano, suena igual. Desbloqueá uno cuando quieras volver a escucharlo.</p>
+                ${blocked.length ? `<div class="blocked-artists-list">${rows}</div>` : `<div class="blocked-artists-empty"><i class="fas fa-circle-check"></i><span>No tenés artistas bloqueados. Desde cualquier canción, el botón de prohibido (🚫) te deja bloquear a su artista.</span></div>`}
+            </section>`;
+        container.querySelectorAll('[data-unblock-artist]').forEach(button => {
+            button.onclick = () => { unblockArtist(button.dataset.unblockArtist); renderBlockedArtists(); };
+        });
+    });
 }
 
 function getTasteSeed() {
@@ -625,11 +815,13 @@ function renderTasteData() {
                 </div>
                 <div class="taste-actions">
                     <button class="taste-action" type="button" id="knowledgeBaseBtn"><i class="fas fa-database"></i> Base de conocimiento global</button>
+                    <button class="taste-action" type="button" id="blockedArtistsBtn"><i class="fas fa-ban"></i> Artistas bloqueados (${getBlockedArtists().length})</button>
                     <button class="taste-action danger" type="button" id="tasteClear"><i class="fas fa-trash"></i> Borrar datos locales</button>
                 </div>
             </section>`;
         document.getElementById('tasteToggle').onclick = () => setPersonalization(!taste.personalization);
         document.getElementById('tasteClear').onclick = clearTasteData;
+        document.getElementById('blockedArtistsBtn').onclick = () => showSection('blocked');
         document.getElementById('knowledgeBaseBtn').onclick = renderKnowledgeBase;
     });
 }

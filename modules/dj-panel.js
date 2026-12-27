@@ -116,6 +116,8 @@
         const seen = new Set(); const out = [];
         (songs || []).forEach(song => {
             if (!isDjPlayable(song)) return;
+            // El DJ elige solo: nunca propone artistas bloqueados (a pedido explícito sí puede sonar).
+            if (typeof isSongArtistBlocked === 'function' && isSongArtistBlocked(song)) return;
             const key = djSongKey(song); if (seen.has(key)) return;
             seen.add(key); out.push(song);
         });

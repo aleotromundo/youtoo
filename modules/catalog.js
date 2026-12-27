@@ -2435,6 +2435,7 @@ async function showSection(section, options = {}) {
     }
     if (section === 'history') { renderPlaybackHistory(); return; }
     if (section === 'taste') { renderTasteData(); return; }
+    if (section === 'blocked') { renderBlockedArtists(); return; }
 
     if (section === 'explore') { renderExploreCollections(); return; }
     if (section === 'channels') { await renderGenreChannels(); return; }
@@ -2561,6 +2562,7 @@ function renderSongList(list, title, icon, options = {}) {
         const row = document.createElement('button');
         row.type = 'button';
         row.className = 'song-row';
+        row.classList.toggle('artist-blocked', typeof isSongArtistBlocked === 'function' && isSongArtistBlocked(song));
         row.dataset.idx = song.sourceIndex ?? idx;
         const artistClickable = !!song.channelId;
         row.innerHTML = `
@@ -2574,6 +2576,7 @@ function renderSongList(list, title, icon, options = {}) {
             <span class="song-row-actions">
                 <span class="song-row-duration">${formatContentDuration(song.duration)}</span>
                 <button type="button" class="song-row-addq song-row-favorite${isFavoriteSong(song) ? ' active' : ''}" title="Guardar en favoritos" aria-label="Guardar en favoritos"><i class="${isFavoriteSong(song) ? 'fas' : 'far'} fa-heart"></i></button>
+                <button type="button" class="song-row-addq song-row-block${typeof isSongArtistBlocked === 'function' && isSongArtistBlocked(song) ? ' active' : ''}" title="No reproducir a este artista" aria-label="No reproducir a este artista" aria-pressed="${typeof isSongArtistBlocked === 'function' && isSongArtistBlocked(song)}"><i class="${typeof isSongArtistBlocked === 'function' && isSongArtistBlocked(song) ? 'fas' : 'far'} fa-ban"></i></button>
                 <button type="button" class="song-row-addq" title="Agregar a una lista" aria-label="Agregar a una lista"><i class="fas fa-list-music"></i></button>
                 <i class="fas fa-play song-row-play" aria-hidden="true"></i>
             </span>`;
@@ -2582,6 +2585,15 @@ function renderSongList(list, title, icon, options = {}) {
             e.stopPropagation();
             toggleFavoriteSong(song, e.currentTarget);
         };
+        const rowBlockButton = row.querySelector('.song-row-block');
+        if (rowBlockButton) {
+            if (typeof syncBlockedArtistControl === 'function') syncBlockedArtistControl(rowBlockButton, song);
+            rowBlockButton.onclick = (e) => {
+                e.stopPropagation();
+                if (typeof toggleArtistBlock === 'function') toggleArtistBlock(song, rowBlockButton);
+                row.classList.toggle('artist-blocked', typeof isSongArtistBlocked === 'function' && isSongArtistBlocked(song));
+            };
+        }
         row.querySelector('.song-row-addq:not(.song-row-favorite)').onclick = (e) => {
             e.stopPropagation();
             addSongToCustomPlaylist(song);
@@ -2813,6 +2825,7 @@ function buildMediaCard(song, idx) {
     const imageErrorAction = "removeCardForMissingArtwork(this)";
     div.classList.toggle('video-card', isVideo);
     div.classList.toggle('audio-card', isDirectAudio);
+    div.classList.toggle('artist-blocked', typeof isSongArtistBlocked === 'function' && isSongArtistBlocked(song));
     div.innerHTML = `
         <div class="card-img-wrap">
             ${isVideo && song.type !== 'search_trigger' ? `<span class="video-source-badge"><i class="fas ${isFreeVideo ? 'fa-leaf' : 'fa-play'}"></i> ${isFreeVideo ? 'Libre' : 'Video'}</span><span class="card-duration">${formatContentDuration(song.duration)}</span>` : ''}
@@ -2825,6 +2838,7 @@ function buildMediaCard(song, idx) {
                 <span>Cargando</span>
             </div>
             ${song.type !== 'search_trigger' ? `<button type="button" class="card-favorite${isFavoriteSong(song) ? ' active' : ''}" title="Guardar en favoritos" aria-label="Guardar en favoritos"><i class="${isFavoriteSong(song) ? 'fas' : 'far'} fa-heart"></i></button>
+            <button type="button" class="card-block${typeof isSongArtistBlocked === 'function' && isSongArtistBlocked(song) ? ' active' : ''}" title="No reproducir a este artista" aria-label="No reproducir a este artista" aria-pressed="${typeof isSongArtistBlocked === 'function' && isSongArtistBlocked(song)}"><i class="${typeof isSongArtistBlocked === 'function' && isSongArtistBlocked(song) ? 'fas' : 'far'} fa-ban"></i></button>
             <div class="card-actions" aria-label="Acciones rápidas">
                 <button type="button" class="card-addq" title="Agregar a la Playlist" aria-label="Agregar a la Playlist"><i class="fas fa-plus"></i><span>Agregar a Playlist</span></button>
                 <button type="button" class="play-btn" title="Reproducir" aria-label="Reproducir"><i class="fas fa-play"></i></button>
@@ -2846,6 +2860,15 @@ function buildMediaCard(song, idx) {
             e.stopPropagation();
             toggleFavoriteSong(song, e.currentTarget);
         };
+        const cardBlockButton = div.querySelector('.card-block');
+        if (cardBlockButton) {
+            if (typeof syncBlockedArtistControl === 'function') syncBlockedArtistControl(cardBlockButton, song);
+            cardBlockButton.onclick = (e) => {
+                e.stopPropagation();
+                if (typeof toggleArtistBlock === 'function') toggleArtistBlock(song, cardBlockButton);
+                div.classList.toggle('artist-blocked', typeof isSongArtistBlocked === 'function' && isSongArtistBlocked(song));
+            };
+        }
         div.querySelector('.card-addq').onclick = (e) => {
             e.stopPropagation();
             addSongToCustomPlaylist(song);

@@ -982,7 +982,15 @@ function nextSong(manual = false) {
         return true;
     }
     if (manual && shuffleMode) {
-        playQueueAt(Math.floor(Math.random() * queue.length), { deferAutoplay });
+        // En aleatorio se respeta el bloqueo: se elige solo entre artistas permitidos.
+        const playableIndexes = queue
+            .map((item, itemIndex) => itemIndex)
+            .filter(itemIndex => typeof isSongArtistBlocked !== 'function' || !isSongArtistBlocked(queue[itemIndex]));
+        if (!playableIndexes.length) {
+            showToast('Todos los artistas de la cola están bloqueados', 'fa-ban');
+            return true;
+        }
+        playQueueAt(playableIndexes[Math.floor(Math.random() * playableIndexes.length)], { deferAutoplay });
         return true;
     }
     const current = queue[currentIndex];
@@ -991,6 +999,11 @@ function nextSong(manual = false) {
     if (idx === -1) return false;
     if (!manual && queue.length === 1) return false;
     let next = idx + 1;
+    // Siguiente (botón o fin de pista): saltea artistas bloqueados sin borrarlos de la cola.
+    if (typeof isSongArtistBlocked === 'function') {
+        const playable = queue.findIndex((item, itemIndex) => itemIndex >= next && !isSongArtistBlocked(item));
+        if (playable >= 0) next = playable;
+    }
     if (next >= queue.length) {
         void recoverAutomaticQueue(currentPlayingQid);
         return true;

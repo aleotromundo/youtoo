@@ -133,6 +133,7 @@
                     <ul class="nav-links">
                         <li data-nav="favorites" onclick="showSection('favorites')"><i class="fas fa-heart"></i> <span>Favoritos</span></li>
                         <li data-nav="history" onclick="showSection('history')"><i class="fas fa-clock-rotate-left"></i> <span>Historial</span></li>
+                        <li data-nav="blocked" onclick="showSection('blocked')"><i class="fas fa-ban"></i> <span>Artistas bloqueados</span></li>
                     </ul>
                 </section>
                 <section class="nowarfy-nav-group" aria-label="Tu experiencia">
@@ -379,6 +380,7 @@
             </div>
             <button type="button" class="player-lyrics-btn" id="playerLyricsBtn" onclick="toggleLyricsPanel(true)" aria-expanded="false" aria-label="Ver letra de la canción" title="Ver letra" hidden><i class="fas fa-music" aria-hidden="true"></i><span>Letra</span></button>
             <i class="far fa-heart fav-btn" id="favBtn" onclick="toggleFavorite()" title="Favorito"></i>
+            <button type="button" class="player-block-btn" id="blockArtistBtn" onclick="toggleBlockCurrentArtist()" title="No reproducir a este artista" aria-label="No reproducir a este artista" aria-pressed="false" disabled><i class="far fa-ban" aria-hidden="true"></i></button>
         </div>
         <div class="player-center">
             <div class="controls">

@@ -211,7 +211,7 @@ function advanceShuffledPlaylist(targetQid, options = {}) {
     return false;
 }
 
-function startFreshRadioSession(song, sourceIdx = 0) {
+function startFreshRadioSession(song, sourceIdx = 0, options = {}) {
     if (!song?.url) return false;
     setRadioQueueMode();
     queuePlaylistContext = null;
@@ -226,7 +226,9 @@ function startFreshRadioSession(song, sourceIdx = 0) {
     persistQueueMode();
     persistQueue();
     renderQueue();
-    playQueueAt(0, { sourceIdx, focusVideo: true });
+    // manual=true solo cuando la persona pidió esa pista a mano: un artista
+    // bloqueado elegido a mano suena igual; en automático se saltea.
+    playQueueAt(0, { sourceIdx, focusVideo: true, manual: !!options.manual });
     void reserveDiscoveredCandidates([song], { context: 'radio', seed: song, queryContext: 'manual-restart' });
     if (continuousPlayback) void growQueueIfNeeded(true);
     return true;
@@ -240,13 +242,13 @@ async function selectSong(song, sourceIdx) {
     }
 
     if (queue.length > 0 || currentPlayingQid != null) {
-        startFreshRadioSession(song, sourceIdx);
+        startFreshRadioSession(song, sourceIdx, { manual: true });
         return;
     }
     
     const infinite = await askInfinitePlayback(song);
     setContinuousMode(infinite);
-    startFreshRadioSession(song, sourceIdx);
+    startFreshRadioSession(song, sourceIdx, { manual: true });
 }
 
 // Pregunta al elegir una pista: solo esa, o reproducción infinita (agrega más canciones).
@@ -357,7 +359,7 @@ async function addToQueue(song) {
     showToast('Añadido a la cola', 'fa-list');
     // Un control no reproduce localmente: solo deja la canción en la cola compartida.
     const controllingRemotely = !!(nowarfyAuthUser && nowarfyRemoteSession && !nowarfyRemoteIsPlayer);
-    if (currentPlayingQid == null && !controllingRemotely) playQueueAt(queue.length - 1);
+    if (currentPlayingQid == null && !controllingRemotely) playQueueAt(queue.length - 1, { manual: true });
 }
 
 async function sendRemoteAddToQueueCommand(song) {
@@ -471,6 +473,7 @@ function updateNowPlaying(song) {
     artist.disabled = !artistAvailable;
     updateCurrentActionControls(song);
     updateFavButton(song);
+    if (typeof updateBlockedArtistButton === 'function') updateBlockedArtistButton(song);
 }
 
 async function copyTextToClipboard(text) {
@@ -533,7 +536,7 @@ async function ensureInitialRadioQueue() {
         ...homeVideos,
         ...homeRecommended,
         ...EMERGENCY_VIDEO_CATALOG
-    ], 120).filter(song => song?.url && isRadioMusicTrack(song));
+    ], 120).filter(song => song?.url && isRadioMusicTrack(song) && !(typeof isSongArtistBlocked === 'function' && isSongArtistBlocked(song)));
     if (!catalogCandidates.length) return;
     const initialSongs = [];
     const initialKeys = new Set();
@@ -558,6 +561,11 @@ async function ensureInitialRadioQueue() {
 function nextQueueIndex() {
     if (!queue.length) return -1;
     const idx = queue.findIndex(item => item._qid === currentPlayingQid);
+    if (typeof isSongArtistBlocked === 'function') {
+        const start = idx >= 0 ? idx + 1 : 0;
+        const playable = queue.findIndex((item, itemIndex) => itemIndex >= start && !isSongArtistBlocked(item));
+        if (playable >= 0) return playable;
+    }
     return idx >= 0 ? (idx + 1) % queue.length : 0;
 }
 
@@ -729,6 +737,34 @@ function beginDirectAudioCrossfade() {
 
 function playQueueAt(idx, options = {}) {
     if (idx < 0 || idx >= queue.length) return;
+    // Salteo de artistas bloqueados: aplica al avance automático (fin de pista,
+    // siguiente, radio, DJ, playlist). La elección manual a mano no se toca.
+    if (!options.manual && typeof isSongArtistBlocked === 'function' && isSongArtistBlocked(queue[idx])) {
+        const playableIndex = queue.findIndex((item, itemIndex) => itemIndex > idx && !isSongArtistBlocked(item));
+        if (playableIndex >= 0) {
+            idx = playableIndex;
+        } else if (queuePlaybackMode === 'prebuilt_playlist') {
+            if (queuePlaylistContext?.nextPageToken) {
+                void loadNextPrebuiltPlaylistPage(currentPlayingQid, { deferAutoplay: !!options.deferAutoplay });
+            } else {
+                finishPrebuiltPlaylistPlayback('El resto de la playlist es de artistas bloqueados');
+            }
+            return;
+        } else {
+            const fromQid = currentPlayingQid;
+            void (async () => {
+                try { await growQueueIfNeeded(true); } catch (_) {}
+                if (playbackStoppedByUser || currentPlayingQid !== fromQid) return;
+                const currentIdx = queue.findIndex(item => item._qid === fromQid);
+                const afterCurrent = queue.findIndex((item, itemIndex) => itemIndex > currentIdx && !isSongArtistBlocked(item));
+                if (afterCurrent >= 0) { playQueueAt(afterCurrent, options); return; }
+                const firstPlayable = queue.findIndex(item => !isSongArtistBlocked(item) && item._qid !== fromQid);
+                if (firstPlayable >= 0) playQueueAt(firstPlayable, options);
+                else showToast('Todo lo que sigue en la cola es de artistas bloqueados', 'fa-ban');
+            })();
+            return;
+        }
+    }
     if (typeof retroReturnPending !== 'undefined' && retroReturnPending) {
         retroReturnPending = false;
         if (document.body.classList.contains('mode-classic')) {
@@ -1012,6 +1048,7 @@ function isRadioMusicTrack(song) {
 
 function isAutomaticQueueCandidate(song, seed) {
     if (!isRadioMusicTrack(song)) return false;
+    if (typeof isSongArtistBlocked === 'function' && isSongArtistBlocked(song)) return false;
     if (!seed || song.type !== 'yt') return true;
     const candidateText = `${song.title || ''} ${song.artist || ''} ${song.description || ''} ${song.genre || ''}`.toLowerCase();
     const seedArtist = String(seed.artist || seed.channelTitle || '').trim().toLowerCase();
@@ -1407,6 +1444,7 @@ function createQueueRow(song, idx, virtual = false, position = idx) {
     const row = document.createElement('div');
     const isPlayingRow = song._qid === currentPlayingQid;
     row.className = `queue-row-item${isPlayingRow ? ' playing' : ''}${virtual ? ' queue-virtual-row' : ''}`;
+    row.classList.toggle('artist-blocked', typeof isSongArtistBlocked === 'function' && isSongArtistBlocked(song));
     row.draggable = true;
     row.dataset.qid = String(song._qid);
     if (virtual) row.style.top = `${position * QUEUE_VIRTUAL_STRIDE}px`;
@@ -1419,11 +1457,21 @@ function createQueueRow(song, idx, virtual = false, position = idx) {
         </div>
         ${isPlayingRow ? '<i class="fas fa-volume-up queue-playing-icon" title="Sonando ahora"></i>' : ''}
         <span class="queue-row-time">${song.uploading ? 'subiendo…' : formatQueueDuration(song.duration)}</span>
+        <button type="button" class="queue-row-block${typeof isSongArtistBlocked === 'function' && isSongArtistBlocked(song) ? ' active' : ''}" title="No reproducir a este artista" aria-label="No reproducir a este artista" aria-pressed="${typeof isSongArtistBlocked === 'function' && isSongArtistBlocked(song)}"><i class="${typeof isSongArtistBlocked === 'function' && isSongArtistBlocked(song) ? 'fas' : 'far'} fa-ban"></i></button>
         <button type="button" class="queue-row-remove" title="Quitar de Playlist" aria-label="Quitar de Playlist"><i class="fas fa-xmark"></i></button>`;
     row.addEventListener('click', (e) => {
-        if (e.target.closest('.queue-row-remove') || e.target.closest('.queue-drag-handle')) return;
-        playQueueAt(idx);
+        if (e.target.closest('.queue-row-remove') || e.target.closest('.queue-row-block') || e.target.closest('.queue-drag-handle')) return;
+        playQueueAt(idx, { manual: true });
     });
+    const blockButton = row.querySelector('.queue-row-block');
+    if (blockButton) {
+        if (typeof syncBlockedArtistControl === 'function') syncBlockedArtistControl(blockButton, song);
+        blockButton.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (typeof toggleArtistBlock === 'function') toggleArtistBlock(song, blockButton);
+            row.classList.toggle('artist-blocked', typeof isSongArtistBlocked === 'function' && isSongArtistBlocked(song));
+        });
+    }
     row.querySelector('.queue-row-remove').addEventListener('click', (e) => {
         e.stopPropagation();
         removeFromQueue(song._qid);
