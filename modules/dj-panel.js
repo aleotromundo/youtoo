@@ -551,6 +551,11 @@
                 if (typeof addToQueue === 'function') { await addToQueue(song); return true; }
                 return false;
             };
+            const djSendRemote = async (type, value = null) => {
+                if (!djRemoteControl() || typeof sendNowarfyCommand !== 'function') return false;
+                await sendNowarfyCommand(type, value);
+                return true;
+            };
             const djRemoteSuffix = () => djRemoteControl() ? ' en el reproductor activo' : '';
             const quickMode = quickModeFor(text);
             if (quickMode) {
@@ -565,15 +570,51 @@
                 return;
             }
             const intent = inferIntent(text); let responseText = '';
-            if (intent.type === 'clear') { if (typeof clearQueue === 'function') clearQueue(); responseText = 'Listo. Dejé sonando la pista actual y limpié lo que seguía en la Playlist.'; }
+            if (intent.type === 'clear') {
+                if (await djSendRemote('clearQueue')) responseText = 'Listo. Dejé sonando la pista actual y limpié lo que seguía en la Playlist del reproductor activo.';
+                else { if (typeof clearQueue === 'function') clearQueue(); responseText = 'Listo. Dejé sonando la pista actual y limpié lo que seguía en la Playlist.'; }
+            }
             else if (intent.type === 'next') { if (typeof nextSong === 'function') nextSong(true); responseText = 'Vamos con la siguiente pista.'; }
             else if (intent.type === 'previous') { if (typeof prevSong === 'function') prevSong(); responseText = 'Volví a la pista anterior.'; }
             else if (intent.type === 'seek') { if (typeof seekBy === 'function') seekBy(intent.delta); responseText = intent.delta < 0 ? `Retrocedí ${Math.abs(intent.delta)} segundos.` : `Avancé ${intent.delta} segundos.`; }
-            else if (intent.type === 'pause') { if (typeof isPlaying !== 'undefined' && isPlaying && typeof togglePlay === 'function') togglePlay(); responseText = 'Pausé la reproducción.'; }
-            else if (intent.type === 'play') { if (typeof isPlaying !== 'undefined' && !isPlaying && typeof togglePlay === 'function') togglePlay(); responseText = 'Reanudé la reproducción.'; }
-            else if (intent.type === 'volume') { if (typeof setVolume === 'function' && intent.value !== null) setVolume(intent.value); else if (typeof adjustVolume === 'function' && intent.delta) adjustVolume(intent.delta); responseText = intent.value !== null ? `Volumen al ${Math.round(intent.value * 100)}%.` : intent.delta > 0 ? 'Subí el volumen.' : 'Bajé el volumen.'; }
-            else if (intent.type === 'shuffle') { if (typeof toggleShuffle === 'function') toggleShuffle(); responseText = typeof shuffleMode !== 'undefined' && shuffleMode ? 'Activé el modo aleatorio.' : 'Desactivé el modo aleatorio.'; }
-            else if (intent.type === 'remove') { const current = currentSong(); if (current?._qid && typeof removeFromQueue === 'function') { const qid = current._qid; if (typeof nextSong === 'function' && (Array.isArray(queue) ? queue.length : 0) > 1) nextSong(true); removeFromQueue(qid); responseText = `Saqué “${current.title || 'la pista actual'}” de la Playlist.`; } else responseText = 'No encontré una pista para sacar.'; }
+            else if (intent.type === 'pause') {
+                if (await djSendRemote('pause')) responseText = 'Pausé la reproducción en el reproductor activo.';
+                else { if (typeof isPlaying !== 'undefined' && isPlaying && typeof togglePlay === 'function') togglePlay(); responseText = 'Pausé la reproducción.'; }
+            }
+            else if (intent.type === 'play') {
+                if (await djSendRemote('play')) responseText = 'Reanudé la reproducción en el reproductor activo.';
+                else { if (typeof isPlaying !== 'undefined' && !isPlaying && typeof togglePlay === 'function') togglePlay(); responseText = 'Reanudé la reproducción.'; }
+            }
+            else if (intent.type === 'volume') {
+                if (djRemoteControl()) {
+                    const shadow = (typeof nowarfyRemoteShadowState !== 'undefined' ? nowarfyRemoteShadowState : null) || (typeof nowarfyRemoteSession !== 'undefined' ? nowarfyRemoteSession?.state : null);
+                    const currentVol = Number(shadow?.volume);
+                    const baseVol = Number.isFinite(currentVol) ? currentVol : 80;
+                    const targetVol = intent.value !== null ? Math.round(intent.value * 100) : Math.max(0, Math.min(100, Math.round(baseVol + intent.delta * 100)));
+                    if (await djSendRemote('volume', targetVol)) responseText = `Volumen al ${targetVol}% en el reproductor activo.`;
+                    else responseText = 'No pude ajustar el volumen del reproductor activo.';
+                } else {
+                    if (typeof setVolume === 'function' && intent.value !== null) setVolume(intent.value); else if (typeof adjustVolume === 'function' && intent.delta) adjustVolume(intent.delta);
+                    responseText = intent.value !== null ? `Volumen al ${Math.round(intent.value * 100)}%.` : intent.delta > 0 ? 'Subí el volumen.' : 'Bajé el volumen.';
+                }
+            }
+            else if (intent.type === 'shuffle') {
+                if (await djSendRemote('toggleShuffle')) responseText = 'Alterné el modo aleatorio en el reproductor activo.';
+                else { if (typeof toggleShuffle === 'function') toggleShuffle(); responseText = typeof shuffleMode !== 'undefined' && shuffleMode ? 'Activé el modo aleatorio.' : 'Desactivé el modo aleatorio.'; }
+            }
+            else if (intent.type === 'remove') {
+                const current = currentSong();
+                const remoteQid = (typeof nowarfyRemoteShadowState !== 'undefined' ? nowarfyRemoteShadowState?.currentQid : null) || (typeof nowarfyRemoteSession !== 'undefined' ? nowarfyRemoteSession?.state?.currentQid : null) || current?._qid;
+                if (djRemoteControl() && remoteQid) {
+                    if (await djSendRemote('removeCurrent')) responseText = `Saqué “${current?.title || 'la pista actual'}” de la Playlist del reproductor activo.`;
+                    else responseText = 'No pude sacar la pista actual en el reproductor activo.';
+                } else if (current?._qid && typeof removeFromQueue === 'function') {
+                    const qid = current._qid;
+                    if (typeof nextSong === 'function' && (Array.isArray(queue) ? queue.length : 0) > 1) nextSong(true);
+                    removeFromQueue(qid);
+                    responseText = `Saqué “${current.title || 'la pista actual'}” de la Playlist.`;
+                } else responseText = 'No encontré una pista para sacar.';
+            }
             else if (intent.type === 'history') { const song = findRequestedSong(intent.query) || (typeof readTaste === 'function' ? readTaste().plays?.[0] : null); if (song && await djPlaySong(song, song.sourceIndex ?? 0)) { responseText = `Reproduciendo desde tu historial: “${song.title}”${djRemoteSuffix()}.`; } else responseText = 'No encontré reproducciones en tu historial.'; }
             else if (intent.type === 'radio' || (intent.type === 'add' && intent.candidates.length)) {
                 if (intent.type === 'radio') { const song = await resolveRequestedSong(intent); if (song && await djPlaySong(song, song.sourceIndex ?? 0)) { responseText = `Puse “${song.title}”${song.artist ? ` de ${song.artist}` : ''}${djRemoteSuffix()}.`; } else responseText = `No encontré una pista concreta para “${intent.query}”.`; }

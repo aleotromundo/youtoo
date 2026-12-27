@@ -1225,6 +1225,17 @@ async function executeNowarfyRemoteCommand(command) {
     else if (type === 'play' && !isPlaying) {
         togglePlay();
         if (isPlaying) nowarfyWatchRemotePlayback(0);
+    } else if (type === 'clearQueue') {
+        if (typeof clearQueue === 'function') clearQueue();
+    } else if (type === 'toggleShuffle') {
+        if (typeof toggleShuffle === 'function') toggleShuffle();
+    } else if (type === 'removeCurrent') {
+        const current = typeof currentQueueSong === 'function' ? currentQueueSong() : null;
+        const qid = current?._qid || currentPlayingQid;
+        if (qid && typeof removeFromQueue === 'function') {
+            if (Array.isArray(queue) && queue.length > 1 && typeof nextSong === 'function') nextSong(true);
+            removeFromQueue(qid);
+        }
     }
     await publishNowarfyRemoteState();
 }
