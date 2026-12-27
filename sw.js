@@ -1,4 +1,4 @@
-const CACHE_NAME = 'nowarfy-shell-v99';
+const CACHE_NAME = 'nowarfy-shell-v100';
 const NAVIGATION_TIMEOUT_MS = 5000;
 // Recursos que se sirven desde caché al instante y se revalidad en segundo plano.
 const REVALIDATED_PATHS = new Set([

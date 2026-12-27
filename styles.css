@@ -1272,7 +1272,14 @@ body.mode-classic .nowarfy-account-circle::after { border-color: #111318; }
     .player-utils .volume-control .volume-slider::-webkit-slider-thumb { width: 18px; height: 18px; }
     .player-utils .volume-control .volume-slider::-moz-range-thumb { width: 18px; height: 18px; }
     .player-utils > #pipBtn { display: inline-flex !important; align-items: center; justify-content: center; width: 34px; height: 34px; min-width: 34px; }
-    .player-left .player-block-btn { margin-left: 6px; width: 32px; height: 32px; }
+    /* Vertical: prohibido más chico y corrido a la izquierda, sin pisar el aleatorio. */
+    .player-left { gap: 0; padding-right: 2px; }
+    .player-left .track-info { flex: 1 1 auto; }
+    .player-left .player-block-btn { margin-left: 2px; margin-right: 2px; width: 28px; height: 28px; min-width: 28px; min-height: 28px; flex: 0 0 28px; font-size: .8rem; }
+    .player-left .fav-btn { margin-left: 2px; }
+    body.mode-youtoo .player-left .fav-btn { min-width: 34px; min-height: 34px; }
+    .player-bar { gap: 4px 6px; }
+    body.mode-youtoo .player-bar { gap: 4px 6px; }
     .queue-panel { bottom: calc(var(--player-height) + var(--safe-area-bottom)); }
     body.mode-youtoo .queue-panel { bottom: calc(var(--player-height) + var(--safe-area-bottom)); }
     .content-area { padding-bottom: calc(var(--player-height) + 34px + var(--safe-area-bottom)); }
@@ -1285,6 +1292,8 @@ body.mode-classic .nowarfy-account-circle::after { border-color: #111318; }
     body.mode-youtoo .player-bar { height: var(--player-height); min-height: var(--player-height); }
     .player-utils .volume-control .volume-slider { width: clamp(46px, 15vw, 64px); }
     .player-utils .btn-control.share-btn { width: 30px; height: 30px; }
+    .player-left .player-block-btn { width: 26px; height: 26px; min-width: 26px; min-height: 26px; flex-basis: 26px; font-size: .75rem; }
+    body.mode-youtoo .player-left .fav-btn { min-width: 32px; min-height: 32px; }
 }
 @media (max-width: 900px) and (orientation: landscape) and (max-height: 520px) {
     :root { --player-height: 64px; }
