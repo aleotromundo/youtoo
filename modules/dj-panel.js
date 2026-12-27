@@ -399,31 +399,134 @@
     }
 
     function findRequestedSong(query) {
-        const needle = String(query || '').trim().toLowerCase();
-        if (!needle) return null;
+        if (!String(query || '').trim()) return null;
+        const parsed = parseDjRequest(query);
         const pool = [];
         try { pool.push(...visibleQueue(), ...(Array.isArray(currentList) ? currentList : []), ...(Array.isArray(homeMusicVideos) ? homeMusicVideos : []), ...(Array.isArray(homeMusic) ? homeMusic : []), ...(Array.isArray(homeRecommended) ? homeRecommended : []), ...(typeof readTaste === 'function' ? readTaste().plays || [] : [])); } catch (_) {}
         const unique = []; const seen = new Set();
         pool.forEach(song => { const key = song?.url || `${song?.title}|${song?.artist}`; if (song?.url && !seen.has(key)) { seen.add(key); unique.push(song); } });
-        return unique.map(song => {
-            const title = String(song.title || '').toLowerCase(); const artist = String(song.artist || '').toLowerCase();
-            const haystack = `${title} ${artist}`; let score = 0;
-            if (artist === needle) score += 100;
-            if (title === needle) score += 90;
-            if (artist.includes(needle)) score += 70;
-            if (title.includes(needle)) score += 60;
-            if (haystack.includes(needle)) score += 20;
-            return { song, score };
-        }).filter(item => item.score > 0).sort((a, b) => b.score - a.score)[0]?.song || null;
+        return unique.map(song => ({ song, score: scoreDjCandidate(song, parsed) }))
+            .filter(item => djScoreConfident(parsed, item.score)).sort((a, b) => b.score - a.score)[0]?.song || null;
+    }
+
+    function djCleanChannel(value) {
+        return normDjText(value).replace(/vevo$/, '').replace(/\s*-\s*topic$/, '').replace(/\s+official$/, '').trim();
+    }
+
+    function djTokens(value) {
+        return normDjText(value).split(/[^a-z0-9]+/).filter(Boolean);
+    }
+
+    function djContainsAllTokens(haystack, tokens) {
+        if (!tokens.length) return false;
+        const hay = ` ${normDjText(haystack)} `;
+        return tokens.every(token => new RegExp(`(^|[^a-z0-9])${token}([^a-z0-9]|$)`).test(hay));
+    }
+
+    // Clasifica el pedido: banda/artista solo ("Poné Carajo", "algo de Queen"),
+    // canción de un artista ("Santería de Sublime") o ambiguo ("Poné Sublime"),
+    // donde un nombre corto suele ser la banda, no una palabra suelta en un título.
+    function parseDjRequest(query) {
+        const lower = String(query || '').trim().toLowerCase().replace(/\s+/g, ' ');
+        const artistOnly = text => ({ mode: 'artist', artist: text, artistTokens: djTokens(text), needle: text, needleTokens: djTokens(text) });
+        const artistMatch = lower.match(/^(?:algo|un|una|el|la|los|las)\s+de\s+(.+)$/) || lower.match(/^de\s+(.+)$/) || lower.match(/^(?:temas?|canciones?|m[úu]sica)\s+de\s+(.+)$/);
+        if (artistMatch) return artistOnly(artistMatch[1].trim());
+        const stripped = lower.replace(/^(?:tema|canci[oó]n|pista|track)\s+(.+)$/i, '$1');
+        if (stripped !== lower) return parseDjRequest(stripped);
+        const deMatch = lower.match(/^(.+?)\s+(?:de|by)\s+(.+)$/);
+        if (deMatch) {
+            return { mode: 'artistSong', songTitle: deMatch[1].trim(), songTokens: djTokens(deMatch[1]), artist: deMatch[2].trim(), artistTokens: djTokens(deMatch[2]), needle: lower, needleTokens: djTokens(lower) };
+        }
+        const dashMatch = lower.match(/^(.+?)\s*[-–—]\s*(.+)$/);
+        if (dashMatch) {
+            return { mode: 'artistSong', artist: dashMatch[1].trim(), artistTokens: djTokens(dashMatch[1]), songTitle: dashMatch[2].trim(), songTokens: djTokens(dashMatch[2]), needle: lower, needleTokens: djTokens(lower) };
+        }
+        return { mode: 'ambiguous', needle: lower, needleTokens: djTokens(lower) };
+    }
+
+    function djArtistScore(item, tokens, exactText) {
+        const artistNorm = normDjText(item.artist || '');
+        const channelNorm = djCleanChannel(item.channelTitle || item.artist || '');
+        const needleNorm = normDjText(exactText || tokens.join(' '));
+        if (artistNorm === needleNorm || channelNorm === needleNorm) return 100;
+        const hay = `${artistNorm} ${channelNorm}`;
+        if (djContainsAllTokens(hay, tokens)) return 70;
+        const core = tokens.filter(token => !['the', 'el', 'la', 'los', 'las', 'un', 'una', 'de'].includes(token));
+        if (core.length && core.length < tokens.length && djContainsAllTokens(hay, core)) return 70;
+        return 0;
+    }
+
+    function djTitleScore(item, tokens, exactText) {
+        const titleNorm = normDjText(item.title || '');
+        if (titleNorm === normDjText(exactText || tokens.join(' '))) return 100;
+        if (djContainsAllTokens(titleNorm, tokens)) return tokens.length === 1 ? 35 : 65;
+        const present = tokens.filter(token => djContainsAllTokens(titleNorm, [token])).length;
+        return tokens.length > 1 && present >= Math.ceil(tokens.length / 2) ? 45 : 0;
+    }
+
+    // Puntúa un candidato contra lo pedido. Si se pidió una banda, un video de otro
+    // artista queda descartado aunque su título contenga la palabra ("Sublime Mujer"
+    // no sirve para "Poné Sublime"; "Carajo" tiene que ser la banda Carajo).
+    function scoreDjCandidate(item, parsed) {
+        if (!item?.url || !item?.title || item.isPlaylist || item.resourceKind === 'youtube#playlist' || item.resourceKind === 'youtube#channel') return -Infinity;
+        const artistNorm = normDjText(item.artist || '');
+        const channelNorm = djCleanChannel(item.channelTitle || item.artist || '');
+        const titleNorm = normDjText(item.title || '');
+        let score = 0;
+        if (parsed.mode === 'artist') {
+            const artistScore = djArtistScore(item, parsed.artistTokens, parsed.artist);
+            if (!artistScore) return -Infinity;
+            score = artistScore;
+        } else if (parsed.mode === 'artistSong') {
+            const artistScore = djArtistScore(item, parsed.artistTokens, parsed.artist);
+            if (!artistScore) return -Infinity;
+            const titleScore = djTitleScore(item, parsed.songTokens, parsed.songTitle);
+            if (!titleScore) return -Infinity;
+            score = artistScore + titleScore;
+        } else {
+            const artistScore = djArtistScore(item, parsed.needleTokens, parsed.needle);
+            const titleScore = djTitleScore(item, parsed.needleTokens, parsed.needle);
+            score = Math.max(artistScore, titleScore);
+            // "sublime santeria": las palabras repartidas entre artista y título también valen.
+            const artistHay = `${artistNorm} ${channelNorm}`;
+            const inArtist = parsed.needleTokens.filter(token => djContainsAllTokens(artistHay, [token])).length;
+            const inTitle = parsed.needleTokens.filter(token => djContainsAllTokens(titleNorm, [token])).length;
+            if (parsed.needleTokens.length > 1 && inArtist && inTitle && inArtist + inTitle >= parsed.needleTokens.length) score = Math.max(score, 85);
+        }
+        const allText = normDjText(`${item.title || ''} ${item.description || ''}`);
+        if (/\b(cover|tribute|karaoke|instrumental|backing track|nightcore|8d audio)\b/.test(allText)) score -= 20;
+        if (/vevo\s*$/i.test(String(item.channelTitle || '')) || /official/i.test(String(item.channelTitle || ''))) score += 5;
+        const seconds = songDurationSeconds(item);
+        if (seconds && seconds >= 90 && seconds <= 600) score += 5;
+        return score;
+    }
+
+    function djScoreConfident(parsed, score) {
+        if (!Number.isFinite(score)) return false;
+        if (parsed.mode === 'artist') return score >= 70;
+        if (parsed.mode === 'artistSong') return score >= 100;
+        return score >= 65;
     }
 
     async function resolveRequestedSong(intent) {
-        let song = findRequestedSong(intent.query);
-        if (!song && intent.query && typeof performSmartSearch === 'function') {
-            const results = await performSmartSearch(intent.query);
-            song = (Array.isArray(results) ? results : []).find(candidate => candidate?.resourceKind === 'youtube#video' && candidate?.url) || null;
+        if (!intent.query) return intent.candidates?.[0] || null;
+        const parsed = parseDjRequest(intent.query);
+        const local = findRequestedSong(intent.query);
+        if (local) return local;
+        // Búsqueda orientada según el tipo de pedido, y solo se acepta una
+        // coincidencia verificada de artista y/o título: nunca el primer resultado.
+        const searches = parsed.mode === 'artist'
+            ? [`${parsed.artist} official music video`, `${parsed.artist} official audio`]
+            : parsed.mode === 'artistSong'
+                ? [`${parsed.songTitle} ${parsed.artist} official music video`, `${parsed.artist} ${parsed.songTitle}`]
+                : [`${parsed.needle} official music video`, parsed.needle];
+        for (const searchQuery of searches) {
+            const results = await fetchDjVideos(searchQuery);
+            const best = results.map(song => ({ song, score: scoreDjCandidate(song, parsed) }))
+                .filter(item => djScoreConfident(parsed, item.score)).sort((a, b) => b.score - a.score)[0];
+            if (best) return best.song;
         }
-        return song || (intent.query ? null : intent.candidates?.[0] || null);
+        return null;
     }
 
     async function submit(value) {
