@@ -1261,10 +1261,10 @@ body.mode-classic .nowarfy-account-circle::after { border-color: #111318; }
    Vertical: el volumen vuelve a verse compacto en la fila utilitaria.
    Horizontal: barra baja de una sola fila; nada queda oculto por la altura. */
 @media (max-width: 768px) and (orientation: portrait) {
-    :root { --player-height: 166px; }
+    :root { --player-height: 202px; }
     body.mode-youtoo .player-bar { height: var(--player-height); min-height: var(--player-height); }
-    .player-bar { grid-template-rows: 44px 1fr; }
-    body.mode-youtoo .player-bar { grid-template-rows: 44px 1fr; }
+    .player-bar { grid-template-columns: minmax(0, 1fr); grid-template-rows: 46px 38px 1fr; grid-template-areas: "info" "utils" "center"; gap: 4px 8px; }
+    body.mode-youtoo .player-bar { grid-template-columns: minmax(0, 1fr); grid-template-rows: 46px 38px 1fr; grid-template-areas: "info" "utils" "center"; gap: 4px 8px; }
     .player-utils { gap: 4px; }
     .player-utils > #shuffleIcon { display: inline-flex !important; align-items: center; justify-content: center; width: 34px; height: 34px; min-width: 34px; }
     .player-utils .volume-control { display: inline-flex !important; align-items: center; gap: 4px; }
@@ -1272,19 +1272,17 @@ body.mode-classic .nowarfy-account-circle::after { border-color: #111318; }
     .player-utils .volume-control .volume-slider::-webkit-slider-thumb { width: 18px; height: 18px; }
     .player-utils .volume-control .volume-slider::-moz-range-thumb { width: 18px; height: 18px; }
     .player-utils > #pipBtn { display: inline-flex !important; align-items: center; justify-content: center; width: 34px; height: 34px; min-width: 34px; }
-    /* Vertical: canción y utilidades en columnas que nunca se invaden.
-       Al cargar aparece la portada y el texto se recorta; prohibido chico a la izquierda. */
-    .player-bar { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; }
-    body.mode-youtoo .player-bar { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; }
-    .player-left { gap: 0; min-width: 0; overflow: hidden; padding-right: 0; }
-    .player-left .player-cover { width: 38px; height: 38px; margin-right: 8px; flex: 0 0 38px; }
+    /* Vertical: cada bloque en su fila. Al cargar aparecen portada y letra,
+       pero ya no pueden pisar al aleatorio porque están en filas distintas. */
+    .player-left { grid-area: info; width: 100%; gap: 0; min-width: 0; overflow: hidden; padding-right: 0; }
+    .player-left .player-cover { width: 40px; height: 40px; margin-right: 8px; flex: 0 0 40px; }
     .player-left .track-info { flex: 1 1 auto; min-width: 0; overflow: hidden; }
     .player-left .track-name, .player-left .artist-name { max-width: 100%; }
     .player-left .player-lyrics-btn { margin-left: 4px; padding: 5px 6px; }
-    .player-left .player-block-btn { margin-left: 2px; margin-right: 0; width: 28px; height: 28px; min-width: 28px; min-height: 28px; flex: 0 0 28px; font-size: .8rem; }
+    .player-left .player-block-btn { margin-left: 4px; margin-right: 0; width: 32px; height: 32px; min-width: 32px; min-height: 32px; flex: 0 0 32px; font-size: .85rem; }
     .player-left .fav-btn { margin-left: 4px; flex: 0 0 auto; }
-    body.mode-youtoo .player-left .fav-btn { min-width: 34px; min-height: 34px; }
-    .player-utils { flex: 0 0 auto; }
+    body.mode-youtoo .player-left .fav-btn { min-width: 36px; min-height: 36px; }
+    .player-utils { grid-area: utils; width: 100%; flex: 0 0 auto; justify-content: flex-end; overflow: hidden; }
     .queue-panel { bottom: calc(var(--player-height) + var(--safe-area-bottom)); }
     body.mode-youtoo .queue-panel { bottom: calc(var(--player-height) + var(--safe-area-bottom)); }
     .content-area { padding-bottom: calc(var(--player-height) + 34px + var(--safe-area-bottom)); }
@@ -1293,13 +1291,13 @@ body.mode-classic .nowarfy-account-circle::after { border-color: #111318; }
     #videoStageToggleBtn.video-minimized { right: 12px; bottom: calc(var(--player-height) + 12px + var(--safe-area-bottom)); }
 }
 @media (max-width: 380px) and (orientation: portrait) {
-    :root { --player-height: 174px; }
+    :root { --player-height: 210px; }
     body.mode-youtoo .player-bar { height: var(--player-height); min-height: var(--player-height); }
     .player-utils .volume-control .volume-slider { width: clamp(46px, 15vw, 64px); }
     .player-utils .btn-control.share-btn { width: 30px; height: 30px; }
-    .player-left .player-cover { width: 34px; height: 34px; margin-right: 6px; flex-basis: 34px; }
-    .player-left .player-block-btn { width: 26px; height: 26px; min-width: 26px; min-height: 26px; flex-basis: 26px; font-size: .75rem; }
-    body.mode-youtoo .player-left .fav-btn { min-width: 32px; min-height: 32px; }
+    .player-left .player-cover { width: 36px; height: 36px; margin-right: 6px; flex-basis: 36px; }
+    .player-left .player-block-btn { width: 30px; height: 30px; min-width: 30px; min-height: 30px; flex-basis: 30px; font-size: .8rem; }
+    body.mode-youtoo .player-left .fav-btn { min-width: 34px; min-height: 34px; }
 }
 @media (max-width: 900px) and (orientation: landscape) and (max-height: 520px) {
     :root { --player-height: 64px; }
