@@ -1220,6 +1220,12 @@ body:not(.mode-classic) #visualSettingsBtn { display: none !important; }
 .nowarfy-account-circle::after { content: ''; position: absolute; right: -1px; bottom: -1px; width: 10px; height: 10px; border-radius: 50%; border: 2px solid #12142a; background: transparent; }
 .nowarfy-account-circle[data-state="online"]::after { background: #5eead4; }
 .nowarfy-account-circle[data-state="player"]::after { background: #4ade80; }
+.nowarfy-install-top-btn { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 10px); right: calc(env(safe-area-inset-right, 0px) + 58px); z-index: 10005; display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 36px; padding: 0 12px; border: 1px solid rgba(94,234,212,.45); border-radius: 999px; color: #d7fff8; background: rgba(94,234,212,.12); cursor: pointer; font: 800 .72rem 'Manrope', sans-serif; transition: color .15s, border-color .15s, background .15s, transform .15s; }
+.nowarfy-install-top-btn:hover { background: rgba(94,234,212,.22); transform: translateY(-1px); }
+.nowarfy-install-top-btn:focus-visible { outline: 2px solid #5eead4; outline-offset: 2px; }
+.nowarfy-install-top-btn[hidden] { display: none; }
+body.mode-classic .nowarfy-install-top-btn { color: #37fa27; border-color: rgba(49,244,27,.55); background: #12161a; }
+body.mode-classic .nowarfy-install-top-btn:hover { background: rgba(49,244,27,.12); }
 /* Siempre visible, en cualquier modo: fijo arriba a la derecha y la barra de búsqueda le deja lugar. */
 .search-toolbar { padding-right: 48px; box-sizing: border-box; }
 body.mode-classic .nowarfy-account-circle { color: #37fa27; border-color: rgba(49,244,27,.55); background: #12161a; }
@@ -1335,6 +1341,8 @@ body.mode-classic .nowarfy-account-circle::after { border-color: #111318; }
 }
 @media (max-width: 768px) {
     .nowarfy-account-circle { top: calc(var(--safe-area-top) + 8px); right: calc(env(safe-area-inset-right, 0px) + 10px); width: 40px; height: 40px; }
+    .nowarfy-install-top-btn { top: calc(var(--safe-area-top) + 8px); right: calc(env(safe-area-inset-right, 0px) + 58px); height: 40px; padding: 0 10px; }
+    .nowarfy-install-top-btn span { display: none; }
     .search-toolbar { padding-right: 56px; }
     body.mode-youtoo .sidebar.mobile-nav-open .nowarfy-nav-groups { max-height: calc(100dvh - var(--player-height) - 84px); overflow-y: auto; }
 }

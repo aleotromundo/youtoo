@@ -481,8 +481,18 @@ function isStandaloneApp() {
     return window.matchMedia?.('(display-mode: standalone)').matches || navigator.standalone === true;
 }
 
+// Instalar va junto a Cuenta: sin sesión se ve arriba, al lado del círculo;
+// con sesión se muestra abajo de todo adentro del panel de cuenta.
+function refreshPwaInstallButtons() {
+    const topButton = document.getElementById('pwaInstallTopBtn');
+    const accountButton = document.getElementById('pwaInstallAccountBtn');
+    const signedIn = typeof nowarfyAuthUser !== 'undefined' && !!nowarfyAuthUser;
+    const canInstall = !isStandaloneApp() && (!!deferredInstallPrompt || /iphone|ipad|ipod/i.test(navigator.userAgent));
+    if (topButton) topButton.hidden = !(canInstall && !signedIn);
+    if (accountButton) accountButton.hidden = !(canInstall && signedIn);
+}
+
 async function requestPwaInstall() {
-    const installButton = document.getElementById('pwaInstallBtn');
     if (!deferredInstallPrompt) {
         const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
         showToast(isIOS ? 'En Safari: Compartir → Agregar a pantalla de inicio' : 'La instalación estará disponible cuando el navegador termine de preparar la aplicación', 'fa-mobile-screen-button');
@@ -491,7 +501,7 @@ async function requestPwaInstall() {
     deferredInstallPrompt.prompt();
     const result = await deferredInstallPrompt.userChoice;
     deferredInstallPrompt = null;
-    installButton.hidden = true;
+    refreshPwaInstallButtons();
     showToast(result.outcome === 'accepted' ? 'YouToo® se instaló en este dispositivo' : 'Instalación cancelada', result.outcome === 'accepted' ? 'fa-circle-check' : 'fa-circle-xmark');
 }
 
@@ -520,20 +530,17 @@ async function hardResetNowarfy(event) {
 }
 
 function setupInstallableApp() {
-    const installButton = document.getElementById('pwaInstallBtn');
-    if (installButton) installButton.addEventListener('click', requestPwaInstall);
     window.addEventListener('beforeinstallprompt', event => {
         event.preventDefault();
         deferredInstallPrompt = event;
-        if (installButton && !isStandaloneApp()) installButton.hidden = false;
+        refreshPwaInstallButtons();
     });
     window.addEventListener('appinstalled', () => {
         deferredInstallPrompt = null;
-        if (installButton) installButton.hidden = true;
+        refreshPwaInstallButtons();
         showToast('YouToo ya está instalada', 'fa-circle-check');
     });
-    const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
-    if (installButton && isIOS && !isStandaloneApp()) installButton.hidden = false;
+    refreshPwaInstallButtons();
     if (!('serviceWorker' in navigator)) return;
     window.addEventListener('load', () => {
         navigator.serviceWorker.register('/sw.js').catch(() => {});

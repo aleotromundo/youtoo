@@ -178,6 +178,7 @@ function updateNowarfyAuthUI() {
     }
     updateNowarfyConnectionStatus();
     refreshNowarfyPairingQr();
+    if (typeof refreshPwaInstallButtons === 'function') refreshPwaInstallButtons();
 }
 function loadNowarfySupabaseSdk() {
     if (window.supabase?.createClient) return Promise.resolve();
