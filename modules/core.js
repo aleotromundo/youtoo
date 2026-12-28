@@ -548,13 +548,30 @@ async function touchNowarfyRemoteDevice() {
     const deviceName = detectNowarfyDeviceName();
     await nowarfySupabase.from('youtoo_remote_devices').update({ last_seen_at: new Date().toISOString(), role: nowarfyRemoteIsPlayer ? 'player' : 'controller', device_name: deviceName }).eq('id', nowarfyRemoteDeviceId).eq('user_id', nowarfyAuthUser.id);
 }
+const nowarfyKnownDeviceIds = new Set();
+let nowarfyDeviceNoticeReady = false;
+function nowarfyNotifyNewDevice(device) {
+    if (!device?.id || device.id === nowarfyRemoteDeviceId) return;
+    const label = nowarfyShortDeviceName(device.device_name || '');
+    const isPlayer = device.id === nowarfyRemoteSession?.active_device_id;
+    try { showToast(isPlayer ? `Se conectó ${label} y es el reproductor activo` : `Se conectó otro dispositivo: ${label}`, 'fa-mobile-screen-button'); } catch (_) {}
+    nowarfyRemoteDiagLog('Dispositivo conectado', `${label}${isPlayer ? ' · reproductor activo' : ''}`);
+}
 async function refreshNowarfyRemoteDevices() {
     if (!nowarfySupabase || !nowarfyAuthUser) return [];
     void reconcileNowarfyRemoteRole();
     const cutoff = new Date(Date.now() - 25000).toISOString();
     const result = await nowarfySupabase.from('youtoo_remote_devices').select('id,device_name,role,last_seen_at').eq('user_id', nowarfyAuthUser.id).gte('last_seen_at', cutoff).order('last_seen_at', { ascending: false });
     if (result.error) return nowarfyRemoteDevices;
+    const previousKnown = new Set(nowarfyKnownDeviceIds);
     nowarfyRemoteDevices = result.data || [];
+    nowarfyRemoteDevices.forEach(device => nowarfyKnownDeviceIds.add(device.id));
+    // Aviso momentáneo una sola vez por equipo nuevo (nunca para este equipo).
+    // La primera pasada solo registra la base: no avisa por los ya conectados.
+    if (nowarfyDeviceNoticeReady) {
+        nowarfyRemoteDevices.filter(device => !previousKnown.has(device.id)).forEach(nowarfyNotifyNewDevice);
+    }
+    nowarfyDeviceNoticeReady = true;
     const count = document.getElementById('nowarfyDeviceCount');
     if (count) count.textContent = `(${nowarfyRemoteDevices.length})`;
     const hint = document.getElementById('nowarfyDevicePickerHint');
