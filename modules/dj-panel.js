@@ -519,7 +519,22 @@
         if (!Number.isFinite(score)) return false;
         if (parsed.mode === 'artist') return score >= 70;
         if (parsed.mode === 'artistSong') return score >= 100;
+        // Ambiguo: una sola palabra suelta en el título (35) ya no alcanza.
+        // Hace falta artista exacto (70+), título completo (65+) o reparto total (85).
         return score >= 65;
+    }
+
+    // Elige la mejor pista entre TODOS los candidatos juntados, con desempate
+    // estable: ante igualdad de puntaje manda el orden de búsqueda (el resultado
+    // más relevante de YouTube), no el azar.
+    function djBestCandidate(candidates, parsed) {
+        let best = null;
+        (candidates || []).forEach(song => {
+            const score = scoreDjCandidate(song, parsed);
+            if (!djScoreConfident(parsed, score)) return;
+            if (!best || score > best.score) best = { song, score };
+        });
+        return best?.song || null;
     }
 
     async function resolveRequestedSong(intent) {
@@ -527,20 +542,25 @@
         const parsed = parseDjRequest(intent.query);
         const local = findRequestedSong(intent.query);
         if (local) return local;
-        // Búsqueda orientada según el tipo de pedido, y solo se acepta una
-        // coincidencia verificada de artista y/o título: nunca el primer resultado.
+        // Búsqueda orientada según el tipo de pedido. Se juntan TODAS las
+        // tandas y recién ahí se elige: antes cortaba en la primera tanda con
+        // cualquier coincidencia floja y le erraba a la pista.
         const searches = parsed.mode === 'artist'
-            ? [`${parsed.artist} official music video`, `${parsed.artist} official audio`]
+            ? [`${parsed.artist} official music video`, `${parsed.artist} official audio`, parsed.artist]
             : parsed.mode === 'artistSong'
-                ? [`${parsed.songTitle} ${parsed.artist} official music video`, `${parsed.artist} ${parsed.songTitle}`]
-                : [`${parsed.needle} official music video`, parsed.needle];
+                ? [`${parsed.songTitle} ${parsed.artist} official music video`, `${parsed.artist} ${parsed.songTitle}`, `${parsed.songTitle} ${parsed.artist}`]
+                : [`${parsed.needle} official music video`, `${parsed.needle} official audio`, parsed.needle];
+        const seen = new Set();
+        const pool = [];
         for (const searchQuery of searches) {
             const results = await fetchDjVideos(searchQuery);
-            const best = results.map(song => ({ song, score: scoreDjCandidate(song, parsed) }))
-                .filter(item => djScoreConfident(parsed, item.score)).sort((a, b) => b.score - a.score)[0];
-            if (best) return best.song;
+            results.forEach(song => {
+                const key = song?.url || '';
+                if (!key || seen.has(key)) return;
+                seen.add(key); pool.push(song);
+            });
         }
-        return null;
+        return djBestCandidate(pool, parsed);
     }
 
     async function submit(value) {
