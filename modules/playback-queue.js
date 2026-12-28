@@ -637,6 +637,9 @@ function bindDirectAudioEvents(audio) {
     audio.onended = () => {
         if (audio === activeAudioEl && !crossfadeInProgress) {
             clearVideoResumeSession();
+            isPlaying = false;
+            updateIcon();
+            updatePlaybackState();
             queueAutomaticAdvance('direct-ended');
         }
     };
@@ -748,6 +751,15 @@ function beginDirectAudioCrossfade() {
 
 function playQueueAt(idx, options = {}) {
     if (idx < 0 || idx >= queue.length) return;
+    options = options || {};
+    // Guarda final: un equipo control (sin espejo) nunca suena local. Toda
+    // orden de reproducción —buscador, playlist, DJ, retro, cola— sale hacia
+    // el reproductor activo. El espejo explícito pasa con __mirrorPlayback.
+    if (!options.__mirrorPlayback && typeof nowarfyShouldDelegatePlayback === 'function' && nowarfyShouldDelegatePlayback()) {
+        const target = queue[idx];
+        if (target && typeof sendRemotePlaySongCommand === 'function') void sendRemotePlaySongCommand(target, options.sourceIdx ?? 0);
+        return;
+    }
     // Salteo de artistas bloqueados: aplica al avance automático (fin de pista,
     // siguiente, radio, DJ, playlist). La elección manual a mano no se toca.
     if (!options.manual && typeof isSongArtistBlocked === 'function' && isSongArtistBlocked(queue[idx])) {

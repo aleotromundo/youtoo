@@ -1,6 +1,16 @@
 function updateIcon() {
-    document.getElementById('playIcon').style.display = isPlaying ? 'none' : 'inline';
-    document.getElementById('pauseIcon').style.display = isPlaying ? 'inline' : 'none';
+    const playIconEl = document.getElementById('playIcon');
+    const pauseIconEl = document.getElementById('pauseIcon');
+    if (playIconEl) playIconEl.style.display = isPlaying ? 'none' : 'inline';
+    if (pauseIconEl) pauseIconEl.style.display = isPlaying ? 'inline' : 'none';
+    const playBtnEl = document.getElementById('playBtn');
+    if (playBtnEl) playBtnEl.setAttribute('aria-label', isPlaying ? 'Pausar' : 'Reproducir');
+    // El botón retro comparte el mismo estado: se actualiza en el acto.
+    const retroBtn = document.getElementById('retroPlayToggle');
+    if (retroBtn) {
+        retroBtn.setAttribute('aria-label', isPlaying ? 'Pausar' : 'Reproducir');
+        retroBtn.innerHTML = `<i class="fas ${isPlaying ? 'fa-pause' : 'fa-play'}" aria-hidden="true"></i>`;
+    }
     document.getElementById('playerCover')?.classList.toggle('is-spinning', !!isPlaying);
     document.body.classList.toggle('nowarfy-video-playing', !!isPlaying && ['yt', 'freevideo'].includes(currentQueueSong()?.type));
     updateVideoStageToggle(!videoStageMinimized);
@@ -168,18 +178,18 @@ function setupBackgroundPlaybackSupport() {
         if (!media) return;
         media.setAttribute('preload', media === silentAudioLoop ? 'auto' : 'metadata');
         if (media !== audioEl && media !== nextAudioEl && media !== silentAudioLoop) media.setAttribute('playsinline', '');
-        media.addEventListener('play', updatePlaybackState);
-        media.addEventListener('pause', updatePlaybackState);
-        media.addEventListener('ended', updatePlaybackState);
+        media.addEventListener('play', () => { updatePlaybackState(); updateIcon(); });
+        media.addEventListener('pause', () => { updatePlaybackState(); updateIcon(); });
+        media.addEventListener('ended', () => { updatePlaybackState(); updateIcon(); });
     });
     // El visualizador puede reemplazar un <audio> para recuperar audio tras el ruteo Web Audio.
     document.addEventListener('nowarfy:media-rebuilt', (event) => {
         const media = event.detail?.media;
         if (!media) return;
         media.setAttribute('preload', 'metadata');
-        media.addEventListener('play', updatePlaybackState);
-        media.addEventListener('pause', updatePlaybackState);
-        media.addEventListener('ended', updatePlaybackState);
+        media.addEventListener('play', () => { updatePlaybackState(); updateIcon(); });
+        media.addEventListener('pause', () => { updatePlaybackState(); updateIcon(); });
+        media.addEventListener('ended', () => { updatePlaybackState(); updateIcon(); });
     });
     if ('mediaSession' in navigator) {
         try { navigator.mediaSession.playbackState = 'none'; } catch (e) {}

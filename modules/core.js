@@ -50,11 +50,33 @@ let nowarfyRoleReconcileAt = 0;
 // "Sonar también acá": este equipo replica la reproducción del reproductor
 // principal. Es una preferencia local de cada dispositivo.
 const NOWARFY_MIRROR_KEY = 'nowarfy_mirror_playback_v1';
-let nowarfyMirrorEnabled = localStorage.getItem(NOWARFY_MIRROR_KEY) === '1';
+// El espejo NO se restaura solo: sonar en dos equipos a la vez es una elección
+// explícita de la sesión («Sonar también acá»), nunca un resto guardado de antes.
+try { localStorage.removeItem(NOWARFY_MIRROR_KEY); } catch (_) {}
+let nowarfyMirrorEnabled = false;
 let nowarfyMirrorBusy = false;
 let nowarfyMirrorLastSeekAt = 0;
 let nowarfyMirrorPendingUrl = '';
 let nowarfyMirrorPendingUntil = 0;
+// Intención optimista de play/pausa en un equipo control: un estado remoto
+// viejo (publicado antes de ejecutar la orden) no debe revertir el ícono.
+let nowarfyPlaybackIntentValue = null;
+let nowarfyPlaybackIntentPendingUntil = 0;
+function nowarfyMirrorActiveHere() { return !!nowarfyMirrorEnabled && !nowarfyRemoteIsPlayer; }
+function nowarfyShouldDelegatePlayback() {
+    return !!(typeof nowarfyAuthUser !== 'undefined' && nowarfyAuthUser && typeof nowarfyRemoteSession !== 'undefined' && nowarfyRemoteSession && !nowarfyRemoteIsPlayer && !nowarfyMirrorActiveHere());
+}
+function stopLocalSoundForRemoteControl() {
+    try { ytPlaybackIntent = false; } catch (_) {}
+    try { playbackStoppedByUser = true; } catch (_) {}
+    try { activeAudioEl?.pause?.(); } catch (_) {}
+    try { freeVideoEl?.pause?.(); } catch (_) {}
+    try { ytPlayer?.pauseVideo?.(); } catch (_) {}
+    isPlaying = false;
+    try { updateIcon(); } catch (_) {}
+    try { updatePlaybackState?.(); } catch (_) {}
+    try { setTrackLoading?.(false); } catch (_) {}
+}
 // Una vez que elegís un dispositivo, el acceso flotante queda a mano aunque
 // el otro equipo se desconecte un momento.
 let nowarfyDeviceDockPinned = false;
@@ -496,7 +518,7 @@ async function setupNowarfyRemoteControl() {
                 nowarfyRemoteIsPlayer = payload.new.active_device_id === nowarfyRemoteDeviceId;
                 updateRemoteShadowTimer();
                 if (wasPlayer !== nowarfyRemoteIsPlayer) nowarfyRemoteDiagLog('Cambio de rol', `${wasPlayer ? 'reproductor' : 'control'} → ${nowarfyRemoteIsPlayer ? 'reproductor' : 'control'} · v${payload.new.version ?? 0}`);
-                if (wasPlayer && !nowarfyRemoteIsPlayer) { stopAll(); isPlaying = false; updateIcon(); setTrackLoading(false); }
+                if (wasPlayer && !nowarfyRemoteIsPlayer) { stopAll(); stopLocalSoundForRemoteControl(); }
                 if (wasPlayer !== nowarfyRemoteIsPlayer) { syncNowarfyRemoteTimers(); renderNowarfyDeviceDock(); }
                 updateNowarfyAuthUI();
                 if (payload.new.state) updateRemoteControlsFromState(payload.new.state);
@@ -693,6 +715,7 @@ async function applyNowarfyMirrorState(state) {
         try {
             playQueueAt(idx, {
                 deferAutoplay: state.isPlaying === false,
+                __mirrorPlayback: true,
                 resumeSession: { ...state, wasPlaying: state.isPlaying !== false }
             });
         } finally { nowarfyMirrorBusy = false; }
@@ -706,6 +729,9 @@ async function applyNowarfyMirrorState(state) {
         } else if (typeof activeAudioEl !== 'undefined' && activeAudioEl && !activeAudioEl.paused) {
             try { activeAudioEl.pause(); } catch (_) {}
         }
+        isPlaying = false;
+        try { updateIcon(); } catch (_) {}
+        try { updatePlaybackState?.(); } catch (_) {}
         return;
     }
     const expected = nowarfyMirrorExpectedPosition(state);
@@ -748,8 +774,7 @@ async function toggleNowarfyMirrorPlayback() {
         nowarfyMirrorLastSeekAt = 0;
         if (state) await applyNowarfyMirrorState(state);
     } else {
-        try { activeAudioEl?.pause?.(); } catch (_) {}
-        if (ytPlayer?.pauseVideo) { try { ytPlaybackIntent = false; ytPlayer.pauseVideo(); } catch (_) {} }
+        stopLocalSoundForRemoteControl();
         showToast('Este equipo dejó de reproducir en paralelo', 'fa-volume-xmark');
     }
 }
@@ -778,9 +803,7 @@ async function selectNowarfyPlaybackDevice(deviceId) {
         updateRemoteShadowTimer();
         if (deviceId !== nowarfyRemoteDeviceId && wasLocalPlayer) {
             stopAll();
-            isPlaying = false;
-            updateIcon();
-            setTrackLoading(false);
+            stopLocalSoundForRemoteControl();
         }
         if (nowarfyRemoteIsPlayer) {
             await touchNowarfyRemoteDevice();
@@ -813,7 +836,7 @@ async function selectNowarfyPlaybackDevice(deviceId) {
         await refreshNowarfyRemoteDevices();
     }
 }
-async function releaseNowarfyPlayer() { if (!nowarfySupabase || !nowarfyRemoteSession || !nowarfyRemoteIsPlayer) return; await nowarfySupabase.from('youtoo_remote_sessions').update({ active_device_id: null, state: remoteStateSnapshot(), version: Number(nowarfyRemoteSession.version || 0) + 1, updated_at: new Date().toISOString() }).eq('id', nowarfyRemoteSession.id); nowarfyRemoteIsPlayer = false; updateNowarfyAuthUI(); remoteStatus('Reproductor liberado; este dispositivo queda como control.'); }
+async function releaseNowarfyPlayer() { if (!nowarfySupabase || !nowarfyRemoteSession || !nowarfyRemoteIsPlayer) return; await nowarfySupabase.from('youtoo_remote_sessions').update({ active_device_id: null, state: remoteStateSnapshot(), version: Number(nowarfyRemoteSession.version || 0) + 1, updated_at: new Date().toISOString() }).eq('id', nowarfyRemoteSession.id); nowarfyRemoteIsPlayer = false; stopLocalSoundForRemoteControl(); updateNowarfyAuthUI(); remoteStatus('Reproductor liberado; este dispositivo queda como control.'); }
 async function publishNowarfyRemoteState() {
     if (!nowarfySupabase || !nowarfyRemoteSession || !nowarfyRemoteIsPlayer) return;
     const state = remoteStateSnapshot();
@@ -874,8 +897,15 @@ function updateRemoteControlsFromState(state, forceQueue = false) {
         const currentQueueItem = Array.isArray(queue) && currentIndex >= 0 ? queue[currentIndex] : null;
         const nextShadow = { _qid: currentQueueItem?._qid || state.currentQid || null, type: state.type || 'yt', url: state.resourceId, title: state.title || 'Reproduciendo en otro dispositivo', artist: state.artist || '', img: state.img || '', channelId: state.channelId || '' };
         if (!nowarfyRemoteShadowSong || nowarfyRemoteShadowSong.url !== nextShadow.url || nowarfyRemoteShadowSong.title !== nextShadow.title) { nowarfyRemoteShadowSong = nextShadow; updateNowPlaying(nextShadow); }
-        isPlaying = !!state.isPlaying;
+        // Si acabamos de pedir play/pausa, un estado viejo no revierte el ícono.
+        const intentPending = nowarfyPlaybackIntentValue !== null && Date.now() < nowarfyPlaybackIntentPendingUntil;
+        if (!intentPending) nowarfyPlaybackIntentValue = null;
+        if (!intentPending || !!state.isPlaying === nowarfyPlaybackIntentValue) {
+            if (intentPending) nowarfyPlaybackIntentValue = null;
+            isPlaying = !!state.isPlaying;
+        }
         updateIcon();
+        updatePlaybackState();
         updateRemoteShadowProgress();
     }
     const volume = document.getElementById('volumeSlider');
@@ -984,15 +1014,13 @@ async function sendNowarfyCommand(type, value = null, optimisticUpdate = false) 
 
 function applyOptimisticUpdate(type, value) {
     // Actualizar UI inmediatamente para mejor percepción de velocidad
-    if (type === 'toggle') {
-        isPlaying = !isPlaying;
+    if (type === 'toggle' || type === 'play' || type === 'pause') {
+        const nextPlaying = type === 'toggle' ? !isPlaying : type === 'play';
+        isPlaying = nextPlaying;
+        nowarfyPlaybackIntentValue = nextPlaying;
+        nowarfyPlaybackIntentPendingUntil = Date.now() + 4000;
         updateIcon();
-    } else if (type === 'play') {
-        isPlaying = true;
-        updateIcon();
-    } else if (type === 'pause') {
-        isPlaying = false;
-        updateIcon();
+        updatePlaybackState();
     } else if (type === 'volume') {
         const volumeSlider = document.getElementById('volumeSlider');
         if (volumeSlider) {
@@ -1222,7 +1250,10 @@ async function executeNowarfyRemoteCommand(command) {
         const song = currentQueueSong();
         if (song?.type === 'yt' && ytPlayer?.getCurrentTime) ytPlayer.seekTo(Math.max(0, ytPlayer.getCurrentTime() + delta), true);
         else if (activeAudioEl) activeAudioEl.currentTime = Math.max(0, Math.min(activeAudioEl.duration || 0, activeAudioEl.currentTime + delta));
-    } else if (type === 'pause' && isPlaying) togglePlay();
+    } else if (type === 'pause') {
+        if (isPlaying) togglePlay();
+        else { isPlaying = false; updateIcon(); updatePlaybackState(); }
+    }
     else if (type === 'play' && !isPlaying) {
         togglePlay();
         if (isPlaying) nowarfyWatchRemotePlayback(0);
@@ -1304,9 +1335,7 @@ async function reconcileNowarfyRemoteRole() {
         nowarfyFlushPendingRemoteCommands();
     } else {
         stopAll();
-        isPlaying = false;
-        updateIcon();
-        setTrackLoading(false);
+        stopLocalSoundForRemoteControl();
         if (result.data.state) updateRemoteControlsFromState(result.data.state);
         remoteStatus('Control remoto conectado; el reproductor activo está en otro dispositivo.');
     }

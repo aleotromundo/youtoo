@@ -230,7 +230,17 @@
     }
 
     function isActuallyPlaying() {
-        try { return typeof isPlaying !== 'undefined' && Boolean(isPlaying); } catch (_) { return false; }
+        try {
+            // En un control manda el estado del reproductor activo.
+            if (typeof nowarfyRemoteIsPlayer !== 'undefined' && !nowarfyRemoteIsPlayer && typeof nowarfyRemoteShadowState !== 'undefined' && nowarfyRemoteShadowState) return !!nowarfyRemoteShadowState.isPlaying;
+            const song = typeof currentQueueSong === 'function' ? currentQueueSong() : null;
+            if (song && String(song.type) === 'yt' && typeof ytPlayer !== 'undefined' && ytPlayer && typeof ytPlayer.getPlayerState === 'function' && window.YT?.PlayerState) {
+                const ytState = ytPlayer.getPlayerState();
+                if (ytState === window.YT.PlayerState.PLAYING || ytState === window.YT.PlayerState.BUFFERING) return true;
+                if (ytState === window.YT.PlayerState.PAUSED || ytState === window.YT.PlayerState.ENDED || ytState === window.YT.PlayerState.CUED) return false;
+            }
+            return typeof isPlaying !== 'undefined' && Boolean(isPlaying);
+        } catch (_) { return false; }
     }
 
     // Como Winamp: un clic en el reloj alterna entre tiempo transcurrido y tiempo que falta (-m:ss).
