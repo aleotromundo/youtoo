@@ -275,6 +275,7 @@ async function initNowarfyAuth() {
             nowarfyAuthConfigured = true;
             nowarfyAuthInitialised = true;
             const sessionResult = await nowarfySupabase.auth.getSession();
+            nowarfyAccessToken = sessionResult?.data?.session?.access_token || '';
             nowarfyAuthUser = sessionResult.data?.session?.user || null;
 
             if (nowarfyAuthUser) {
@@ -551,19 +552,23 @@ async function touchNowarfyRemoteDevice() {
 // Al cerrar la app, este equipo se marca ausente al instante para que el
 // otro avise la desconexión enseguida. Es best-effort: si el navegador
 // no lo deja mandar, igual avisa al vencer la ventana de presencia (25 s).
+// El token se guarda en memoria apenas hay sesión: en pagehide no hay
+// tiempo de pedirlo (getSession es asíncrono y antes se leía sin esperar,
+// así que la despedida nunca salía).
+let nowarfyAccessToken = '';
 let nowarfyFarewellSent = false;
 function nowarfySendFarewell() {
     if (nowarfyFarewellSent || !nowarfySupabase || !nowarfyAuthUser || !nowarfyRemoteDeviceId) return;
     nowarfyFarewellSent = true;
     try {
-        const session = nowarfySupabase.auth?.getSession?.()?.data?.session;
         const base = String(nowarfySupabase.supabaseUrl || '').replace(/\/$/, '');
         const key = nowarfySupabase.supabaseKey || '';
-        if (!base || !key || !session?.access_token) return;
+        const token = nowarfyAccessToken || key;
+        if (!base || !key || !token) return;
         const url = `${base}/rest/v1/youtoo_remote_devices?id=eq.${encodeURIComponent(nowarfyRemoteDeviceId)}&user_id=eq.${encodeURIComponent(nowarfyAuthUser.id)}`;
         fetch(url, {
             method: 'PATCH', keepalive: true,
-            headers: { apikey: key, Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+            headers: { apikey: key, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
             body: JSON.stringify({ last_seen_at: new Date(Date.now() - 10 * 60 * 1000).toISOString() })
         }).catch(() => {});
     } catch (_) {}
