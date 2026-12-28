@@ -483,11 +483,13 @@ function isStandaloneApp() {
 
 // Instalar va junto a Cuenta: sin sesión se ve arriba, al lado del círculo;
 // con sesión se muestra abajo de todo adentro del panel de cuenta.
+// Se muestra siempre (salvo que ya esté instalada): si el navegador todavía
+// no disparó beforeinstallprompt, el botón explica cómo instalar igual.
 function refreshPwaInstallButtons() {
     const topButton = document.getElementById('pwaInstallTopBtn');
     const accountButton = document.getElementById('pwaInstallAccountBtn');
     const signedIn = typeof nowarfyAuthUser !== 'undefined' && !!nowarfyAuthUser;
-    const canInstall = !isStandaloneApp() && (!!deferredInstallPrompt || /iphone|ipad|ipod/i.test(navigator.userAgent));
+    const canInstall = !isStandaloneApp();
     if (topButton) topButton.hidden = !(canInstall && !signedIn);
     if (accountButton) accountButton.hidden = !(canInstall && signedIn);
 }
@@ -495,7 +497,7 @@ function refreshPwaInstallButtons() {
 async function requestPwaInstall() {
     if (!deferredInstallPrompt) {
         const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
-        showToast(isIOS ? 'En Safari: Compartir → Agregar a pantalla de inicio' : 'La instalación estará disponible cuando el navegador termine de preparar la aplicación', 'fa-mobile-screen-button');
+        showToast(isIOS ? 'En Safari: Compartir → Agregar a pantalla de inicio' : 'En Chrome: menú ⋮ → Instalar aplicación', 'fa-mobile-screen-button');
         return;
     }
     deferredInstallPrompt.prompt();
