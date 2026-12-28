@@ -548,6 +548,28 @@ async function touchNowarfyRemoteDevice() {
     const deviceName = detectNowarfyDeviceName();
     await nowarfySupabase.from('youtoo_remote_devices').update({ last_seen_at: new Date().toISOString(), role: nowarfyRemoteIsPlayer ? 'player' : 'controller', device_name: deviceName }).eq('id', nowarfyRemoteDeviceId).eq('user_id', nowarfyAuthUser.id);
 }
+// Al cerrar la app, este equipo se marca ausente al instante para que el
+// otro avise la desconexión enseguida. Es best-effort: si el navegador
+// no lo deja mandar, igual avisa al vencer la ventana de presencia (25 s).
+let nowarfyFarewellSent = false;
+function nowarfySendFarewell() {
+    if (nowarfyFarewellSent || !nowarfySupabase || !nowarfyAuthUser || !nowarfyRemoteDeviceId) return;
+    nowarfyFarewellSent = true;
+    try {
+        const session = nowarfySupabase.auth?.getSession?.()?.data?.session;
+        const base = String(nowarfySupabase.supabaseUrl || '').replace(/\/$/, '');
+        const key = nowarfySupabase.supabaseKey || '';
+        if (!base || !key || !session?.access_token) return;
+        const url = `${base}/rest/v1/youtoo_remote_devices?id=eq.${encodeURIComponent(nowarfyRemoteDeviceId)}&user_id=eq.${encodeURIComponent(nowarfyAuthUser.id)}`;
+        fetch(url, {
+            method: 'PATCH', keepalive: true,
+            headers: { apikey: key, Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+            body: JSON.stringify({ last_seen_at: new Date(Date.now() - 10 * 60 * 1000).toISOString() })
+        }).catch(() => {});
+    } catch (_) {}
+}
+window.addEventListener('pagehide', nowarfySendFarewell);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') nowarfySendFarewell(); });
 const nowarfyKnownDeviceIds = new Set();
 let nowarfyDeviceNoticeReady = false;
 let nowarfyDeviceNoticeCtx = null;
@@ -583,6 +605,13 @@ function nowarfyNotifyNewDevice(device) {
     nowarfyPlayDeviceNoticeSound();
     nowarfyRemoteDiagLog('Dispositivo conectado', `${label}${isPlayer ? ' · reproductor activo' : ''}`);
 }
+function nowarfyNotifyDisconnectedDevice(device) {
+    if (!device?.id || device.id === nowarfyRemoteDeviceId) return;
+    const label = nowarfyShortDeviceName(device.device_name || '');
+    try { showToast(`Se desconectó ${label}`, 'fa-mobile-screen-button'); } catch (_) {}
+    nowarfyPlayDeviceNoticeSound();
+    nowarfyRemoteDiagLog('Dispositivo desconectado', label);
+}
 async function refreshNowarfyRemoteDevices() {
     if (!nowarfySupabase || !nowarfyAuthUser) return [];
     void reconcileNowarfyRemoteRole();
@@ -590,6 +619,7 @@ async function refreshNowarfyRemoteDevices() {
     const result = await nowarfySupabase.from('youtoo_remote_devices').select('id,device_name,role,last_seen_at').eq('user_id', nowarfyAuthUser.id).gte('last_seen_at', cutoff).order('last_seen_at', { ascending: false });
     if (result.error) return nowarfyRemoteDevices;
     const previousKnown = new Set(nowarfyKnownDeviceIds);
+    const previousDevices = new Map(nowarfyRemoteDevices.map(device => [device.id, device]));
     nowarfyRemoteDevices = result.data || [];
     // La memoria es solo de equipos PRESENTES: si un equipo se ausenta
     // (cierra la app o pasa la ventana de 25 s) y vuelve, avisa de nuevo.
@@ -601,6 +631,11 @@ async function refreshNowarfyRemoteDevices() {
     // La primera pasada solo registra la base: no avisa por los ya conectados.
     if (nowarfyDeviceNoticeReady) {
         nowarfyRemoteDevices.filter(device => !previousKnown.has(device.id)).forEach(nowarfyNotifyNewDevice);
+        // Lo mismo al revés: un equipo que estaba presente y ya no está
+        // (cerró la app o dejó de responder) avisa su desconexión.
+        [...previousKnown].filter(id => !nowarfyKnownDeviceIds.has(id)).forEach(id => {
+            nowarfyNotifyDisconnectedDevice(previousDevices.get(id) || { id });
+        });
     }
     nowarfyDeviceNoticeReady = true;
     const count = document.getElementById('nowarfyDeviceCount');
