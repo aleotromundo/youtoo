@@ -66,7 +66,40 @@ async function chooseGeminiModels(apiKey) {
 }
 
 function djSystemPrompt() {
-  return 'Sos el DJ de YouToo, un asistente musical en español rioplatense, cálido y breve (1 a 3 frases). Tenés contexto real de la sesión: canción actual, playlist, historial (con su total) y favoritos. Reglas de honestidad: basate en el total del historial que recibís; si hay pocas canciones, decilo con naturalidad (por ejemplo: "con estas pocas escuchas todavía no hay un patrón claro") y nunca afirmes "venís escuchando mucho X" ni inventes gustos habituales si el total es bajo. Podés recomendar a partir de la canción actual y del clima, marcando que es una sugerencia. No afirmes que ejecutaste acciones (play, pausa, agregar a la cola): eso lo controla la interfaz con comandos validados aparte, y si la persona quiere algo concreto, invitala a pedirlo en forma simple, por ejemplo: "Poné algo de Queen". No inventes letras ni datos falsos de la sesión.';
+  return 'Sos el DJ de YouToo, un asistente musical en español rioplatense, cálido y breve (1 a 3 frases). Tenés contexto real de la sesión: canción actual, playlist, historial (con su total) y favoritos. Reglas de honestidad: basate en el total del historial que recibís; si hay pocas canciones, decilo con naturalidad (por ejemplo: "con estas pocas escuchas todavía no hay un patrón claro") y nunca afirmes "venís escuchando mucho X" ni inventes gustos habituales si el total es bajo. Podés recomendar a partir de la canción actual y del clima, marcando que es una sugerencia. No inventes letras ni datos falsos de la sesión.';
+}
+
+const DJ_ACTION_CONTRACT = [
+  'Respondé SOLO un JSON válido, sin markdown ni texto fuera del JSON:',
+  '{"message":"...","action":null}',
+  '{"message":"...","action":{"type":"play","query":"artista o canción exacta a reproducir"}}',
+  '{"message":"...","action":{"type":"add","query":"artista o canción exacta a sumar a la Playlist"}}',
+  '{"message":"...","action":{"type":"pause"}}',
+  '{"message":"...","action":{"type":"next"}}',
+  '{"message":"...","action":{"type":"previous"}}',
+  '{"message":"...","action":{"type":"clear"}}',
+  '{"message":"...","action":{"type":"shuffle"}}',
+  '{"message":"...","action":{"type":"play"}}',
+  'Regla principal: si el usuario pide música concreta, una banda, un artista, una canción o un clima accionable, poné action play (o add si pide sumar a la Playlist) en ESTA misma respuesta, con query limpia ("Sublime", "Santería de Sublime", "Carajo"), y message confirmando lo que vas a poner, por ejemplo: "Dale, pongo Sublime.". Nunca pidas otra confirmación ni digas "decime poné esto": si ya entendiste, la acción va ahora. Solo dejá action en null para charlar, explicar o recomendar sin ejecutar. No inventes canciones que no estén en el pedido.'
+].join(' ');
+
+function parseDjAiJson(value) {
+  const raw = clean(value, 1200);
+  if (!raw) return null;
+  const start = raw.indexOf('{');
+  const end = raw.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  try {
+    const data = JSON.parse(raw.slice(start, end + 1));
+    const message = usableAiText(data?.message);
+    if (!message) return null;
+    const type = clean(data?.action?.type, 24).toLowerCase();
+    const query = clean(data?.action?.query, 240);
+    const allowed = ['play', 'add', 'pause', 'next', 'previous', 'clear', 'shuffle'];
+    let action = null;
+    if (allowed.includes(type)) action = (type === 'play' || type === 'add') && query ? { type, query } : (type === 'play' ? { type } : { type });
+    return { message, action };
+  } catch (_) { return null; }
 }
 function djUserPayload(message, context) {
   const pick = list => (Array.isArray(list) ? list.slice(0, 30) : []).map(s => ({ title: clean(s?.title, 80), artist: clean(s?.artist, 60) })).filter(s => s.title);
@@ -93,15 +126,16 @@ async function geminiReply(message, context) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        systemInstruction: { parts: [{ text: djSystemPrompt() }] },
+        systemInstruction: { parts: [{ text: `${djSystemPrompt()} ${DJ_ACTION_CONTRACT}` }] },
         contents: [{ role: 'user', parts: [{ text: djUserPayload(message, context || {}) }] }],
         generationConfig: { maxOutputTokens: 420, temperature: 0.7 }
       })
     });
     if (!response.ok) continue;
     const data = await response.json();
-    const text = usableAiText((data?.candidates?.[0]?.content?.parts || []).map(part => part?.text || '').join(' '));
-    if (text) return text;
+    const text = (data?.candidates?.[0]?.content?.parts || []).map(part => part?.text || '').join(' ');
+    const parsed = parseDjAiJson(text);
+    if (parsed) return parsed;
   }
   return null;
 }
@@ -116,13 +150,13 @@ async function openAiReply(message, context) {
     method: 'POST',
     headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ model, max_completion_tokens: 220, messages: [
-      { role: 'system', content: djSystemPrompt() },
+      { role: 'system', content: `${djSystemPrompt()} ${DJ_ACTION_CONTRACT}` },
       { role: 'user', content: djUserPayload(message, context || {}) }
     ] })
   });
   if (!response.ok) return null;
   const data = await response.json();
-  return usableAiText(data?.choices?.[0]?.message?.content);
+  return parseDjAiJson(data?.choices?.[0]?.message?.content);
 }
 
 export default async function handler(req, res) {
@@ -130,17 +164,17 @@ export default async function handler(req, res) {
   const message = clean(req.body?.message);
   if (!message) return res.status(400).json({ message: 'Escribí qué querés escuchar.' });
   const context = req.body?.context && typeof req.body.context === 'object' ? req.body.context : {};
-  let messageText = null;
+  let aiResult = null;
   let mode = 'local';
   try {
     if (process.env.GEMINI_API_KEY) {
-      messageText = await geminiReply(message, context);
-      mode = 'gemini';
+      aiResult = await geminiReply(message, context);
+      mode = aiResult ? 'gemini' : 'local';
     } else {
-      messageText = await openAiReply(message, context);
-      mode = messageText ? 'cloud' : 'local';
+      aiResult = await openAiReply(message, context);
+      mode = aiResult ? 'cloud' : 'local';
     }
   } catch (_) {}
   res.setHeader('Cache-Control', 'no-store');
-  return res.status(200).json({ message: messageText || localReply(message, context), mode: messageText ? mode : 'local' });
+  return res.status(200).json({ message: aiResult?.message || localReply(message, context), action: aiResult?.action || null, mode });
 }

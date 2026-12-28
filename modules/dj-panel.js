@@ -1,6 +1,6 @@
 /* YouToo DJ: panel conversacional y controlador seguro de la cola. */
 (function initYouTooDj() {
-    const state = { open: false, busy: false, messages: [], recognition: null, voiceListening: false };
+    const state = { open: false, busy: false, messages: [], recognition: null, voiceListening: false, voiceStartTimer: null };
     const quickPrompts = [
         ['fa-wand-magic-sparkles', 'Sorprendeme'],
         ['fa-bolt', 'Más energía'],
@@ -251,7 +251,7 @@
             const button = document.createElement('button');
             // Indicador de actualización: verde en esta versión; próximas publicaciones rotan a amarillo, violeta y rojo.
             button.type = 'button'; button.id = 'djToggleBtn'; button.className = 'btn-control dj-toggle dj-release-green';
-            button.title = 'Abrir YouToo DJ'; button.setAttribute('aria-label', 'Abrir YouToo DJ');
+            button.title = 'Abrir YouToo DJ y hablarle'; button.setAttribute('aria-label', 'Abrir YouToo DJ y hablarle');
             button.setAttribute('aria-controls', 'djPanel'); button.setAttribute('aria-expanded', 'false');
             button.innerHTML = '<i class="fas fa-wand-magic-sparkles" aria-hidden="true"></i>';
             button.addEventListener('click', () => toggle(true));
@@ -315,11 +315,17 @@
             state.voiceListening = false; button.classList.remove('is-listening'); button.innerHTML = '<i class="fas fa-microphone"></i>'; button.title = 'Hablarle al DJ';
             window.setTimeout(() => { if (status) status.textContent = ''; }, 1800);
         };
+        const startListening = () => {
+            if (state.voiceListening) return;
+            try { recognition.start(); } catch (_) {}
+        };
         button.addEventListener('click', () => {
             if (state.voiceListening) { recognition.stop(); return; }
-            try { recognition.start(); } catch (_) {}
+            startListening();
         });
         state.recognition = recognition;
+        state.startListening = startListening;
+        state.stopListening = () => { try { recognition.stop(); } catch (_) {} };
     }
 
     function refreshCurrent() {
@@ -358,7 +364,15 @@
         const panel = document.getElementById('djPanel'); const overlay = document.getElementById('djOverlay'); const button = document.getElementById('djToggleBtn');
         if (state.open && typeof closeQueuePanel === 'function') closeQueuePanel();
         panel?.classList.toggle('open', state.open); overlay?.classList.toggle('show', state.open); panel?.setAttribute('aria-hidden', String(!state.open)); button?.setAttribute('aria-expanded', String(state.open)); button?.classList.toggle('active', state.open);
-        if (state.open) { refreshCurrent(); setTimeout(() => document.getElementById('djInput')?.focus(), 180); }
+        clearTimeout(state.voiceStartTimer);
+        if (state.open) {
+            refreshCurrent();
+            setTimeout(() => document.getElementById('djInput')?.focus(), 180);
+            // La varita abre y escucha en el acto: un solo toque y a hablar.
+            state.voiceStartTimer = setTimeout(() => { try { state.startListening?.(); } catch (_) {} }, 220);
+        } else {
+            try { state.stopListening?.(); } catch (_) {}
+        }
     }
 
     function inferIntent(text) {
@@ -622,6 +636,7 @@
             } else if (intent.type === 'chat') {
                 const current = currentSong();
                 addMessage('dj', '…');
+                let aiActed = false;
                 // Mientras la IA responde se muestra solo un estado de espera, no una respuesta prefabricada.
                 try {
                     const controller = new AbortController();
@@ -637,8 +652,35 @@
                     const response = await fetch('/api/dj', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: controller.signal, body: JSON.stringify({ message: text, context: djContext }) });
                     clearTimeout(timeout);
                     const data = await response.json();
-                    if (data.message) replaceLastDjMessage(data.message);
-                    else replaceLastDjMessage(localConversation(text, current));
+                    // Si la IA entendió un pedido concreto, se ejecuta acá mismo:
+                    // nada de pedir otra frase de confirmación.
+                    const aiAction = data.action && typeof data.action === 'object' ? data.action : null;
+                    if (aiAction?.type === 'play' && aiAction.query) {
+                        const song = await resolveRequestedSong({ query: String(aiAction.query).slice(0, 240), candidates: [] });
+                        if (song && await djPlaySong(song, song.sourceIndex ?? 0)) {
+                            aiActed = true;
+                            replaceLastDjMessage(data.message || `Puse “${song.title}”${song.artist ? ` de ${song.artist}` : ''}${djRemoteSuffix()}.`);
+                        }
+                    } else if (aiAction?.type === 'add' && aiAction.query) {
+                        const song = await resolveRequestedSong({ query: String(aiAction.query).slice(0, 240), candidates: [] });
+                        if (song && await djAddSong(song)) {
+                            aiActed = true;
+                            replaceLastDjMessage(data.message || `Sumé “${song.title}” a tu Playlist${djRemoteSuffix()}.`);
+                        }
+                    } else if (['pause', 'play', 'next', 'previous', 'clear', 'shuffle'].includes(aiAction?.type)) {
+                        const remoteType = aiAction.type === 'previous' ? 'prev' : aiAction.type;
+                        if (await djSendRemote(remoteType)) { aiActed = true; replaceLastDjMessage(data.message || 'Listo.'); }
+                        else if (aiAction.type === 'pause' && typeof togglePlay === 'function' && typeof isPlaying !== 'undefined' && isPlaying) { togglePlay(); aiActed = true; replaceLastDjMessage(data.message || 'Pausé la reproducción.'); }
+                        else if (aiAction.type === 'play' && typeof togglePlay === 'function' && typeof isPlaying !== 'undefined' && !isPlaying) { togglePlay(); aiActed = true; replaceLastDjMessage(data.message || 'Reanudé la reproducción.'); }
+                        else if (aiAction.type === 'next' && typeof nextSong === 'function') { nextSong(true); aiActed = true; replaceLastDjMessage(data.message || 'Vamos con la siguiente pista.'); }
+                        else if (aiAction.type === 'previous' && typeof prevSong === 'function') { prevSong(); aiActed = true; replaceLastDjMessage(data.message || 'Volví a la pista anterior.'); }
+                        else if (aiAction.type === 'clear' && typeof clearQueue === 'function') { clearQueue(); aiActed = true; replaceLastDjMessage(data.message || 'Listo. Limpié lo que seguía en la Playlist.'); }
+                        else if (aiAction.type === 'shuffle' && typeof toggleShuffle === 'function') { toggleShuffle(); aiActed = true; replaceLastDjMessage(data.message || 'Alterné el modo aleatorio.'); }
+                    }
+                    if (!aiActed) {
+                        if (data.message) replaceLastDjMessage(data.message);
+                        else replaceLastDjMessage(localConversation(text, current));
+                    }
                 } catch (_) { replaceLastDjMessage(localConversation(text, current)); }
                 responseText = '';
             } else responseText = 'Todavía no encontré candidatos nuevos. Probá con una búsqueda más concreta.';
