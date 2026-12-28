@@ -550,11 +550,37 @@ async function touchNowarfyRemoteDevice() {
 }
 const nowarfyKnownDeviceIds = new Set();
 let nowarfyDeviceNoticeReady = false;
+let nowarfyDeviceNoticeCtx = null;
+function nowarfyPlayDeviceNoticeSound() {
+    // Sonidito corto de dos tonos. Si el navegador todavía no desbloqueó el
+    // audio en este equipo, no suena (el aviso visual sigue saliendo).
+    try {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!Ctx) return;
+        nowarfyDeviceNoticeCtx = nowarfyDeviceNoticeCtx || new Ctx();
+        const ctx = nowarfyDeviceNoticeCtx;
+        if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
+        if (ctx.state !== 'running') return;
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.12, ctx.currentTime + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.32);
+        gain.connect(ctx.destination);
+        [[880, 0], [1320, 0.11]].forEach(([freq, offset]) => {
+            const osc = ctx.createOscillator();
+            osc.type = 'sine'; osc.frequency.value = freq;
+            osc.connect(gain);
+            osc.start(ctx.currentTime + offset);
+            osc.stop(ctx.currentTime + offset + 0.12);
+        });
+    } catch (_) {}
+}
 function nowarfyNotifyNewDevice(device) {
     if (!device?.id || device.id === nowarfyRemoteDeviceId) return;
     const label = nowarfyShortDeviceName(device.device_name || '');
     const isPlayer = device.id === nowarfyRemoteSession?.active_device_id;
     try { showToast(isPlayer ? `Se conectó ${label} y es el reproductor activo` : `Se conectó otro dispositivo: ${label}`, 'fa-mobile-screen-button'); } catch (_) {}
+    nowarfyPlayDeviceNoticeSound();
     nowarfyRemoteDiagLog('Dispositivo conectado', `${label}${isPlayer ? ' · reproductor activo' : ''}`);
 }
 async function refreshNowarfyRemoteDevices() {
@@ -565,8 +591,13 @@ async function refreshNowarfyRemoteDevices() {
     if (result.error) return nowarfyRemoteDevices;
     const previousKnown = new Set(nowarfyKnownDeviceIds);
     nowarfyRemoteDevices = result.data || [];
+    // La memoria es solo de equipos PRESENTES: si un equipo se ausenta
+    // (cierra la app o pasa la ventana de 25 s) y vuelve, avisa de nuevo.
+    // Guardar para siempre hacía que el celular nunca disparara el aviso
+    // si ya se había conectado antes en esta misma pestaña.
+    nowarfyKnownDeviceIds.clear();
     nowarfyRemoteDevices.forEach(device => nowarfyKnownDeviceIds.add(device.id));
-    // Aviso momentáneo una sola vez por equipo nuevo (nunca para este equipo).
+    // Aviso momentáneo al aparecer un equipo que no estaba (nunca este).
     // La primera pasada solo registra la base: no avisa por los ya conectados.
     if (nowarfyDeviceNoticeReady) {
         nowarfyRemoteDevices.filter(device => !previousKnown.has(device.id)).forEach(nowarfyNotifyNewDevice);
@@ -883,7 +914,9 @@ function syncNowarfyRemoteTimers() {
     nowarfyDeviceRefreshTimer = null;
     nowarfyRemoteStateTimer = null;
     if (!nowarfyRemoteSession) return;
-    if (!nowarfyPageHidden) nowarfyDeviceRefreshTimer = setInterval(() => { void refreshNowarfyRemoteDevices(); }, 5000);
+    // El refresco de dispositivos corre siempre, incluso con la pestaña
+    // oculta: sin esto el aviso de conexión nunca llega a dispararse.
+    nowarfyDeviceRefreshTimer = setInterval(() => { void refreshNowarfyRemoteDevices(); }, 5000);
     // El reproductor activo debe conservar su heartbeat aunque su pestaña esté oculta.
     if (!nowarfyPageHidden || nowarfyRemoteIsPlayer) {
         nowarfyRemoteStateTimer = setInterval(() => {
