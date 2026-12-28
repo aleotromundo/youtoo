@@ -171,6 +171,7 @@ const initializeNowarfyHome = () => {
     initVolume();
     setupProgressDrag();
     setupBackgroundPlaybackSupport();
+    if (typeof setupHardwareVolumeSync === 'function') setupHardwareVolumeSync();
     setupKeyboardShortcuts();
     restoreQueueFromStorage();
     void hydrateQueueFromIndexedDB().finally(() => {

@@ -109,6 +109,12 @@ function applyPlaybackVolume(v) {
     nextAudioEl.volume = safe;
     freeVideoEl.volume = safe;
     if (ytPlayer && ytPlayer.setVolume) ytPlayer.setVolume(safe * 100);
+    // El loop silencioso NUNCA sigue este volumen: queda fijo y audible
+    // apenas un susurro, para que el stream multimedia esté tomado y los
+    // botones físicos del celu manejen el volumen del sistema (que se
+    // multiplica con el de la app). Subirlo acá sonaría un tono continuo.
+    try { if (silentAudioLoop) silentAudioLoop.volume = 0.01; } catch (_) {}
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (_) {}
 }
 function applyVolume(v) {
     const safe = Math.max(0, Math.min(1, parseFloat(v)));
@@ -355,9 +361,45 @@ function setupAudioSessionSupport() {
 
 function startSilentLoop() {
     if (!silentAudioLoop || externalAudioFocusInterrupted) return;
+    try { silentAudioLoop.volume = 0.01; } catch (_) {}
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (_) {}
     if (silentAudioLoop.ended) silentAudioLoop.currentTime = 0;
     const playAttempt = silentAudioLoop.play();
     if (playAttempt?.catch) playAttempt.catch(() => {});
+}
+// Botones físicos de volumen del celu: el navegador web no expone un
+// evento para leerlos. El puente posible es este: mientras la app tiene
+      // el audio tomado (loop silencioso + sesión de reproducción), los botones
+// manejan el volumen multimedia del sistema, y acá reflejamos ese nivel
+// en el slider para que quede sincronizado con el control en pantalla.
+// Si este equipo es control remoto, el nivel se manda al reproductor activo.
+let nowarfyHardwareVolumeTimer = null;
+let nowarfyHardwareVolumeLast = null;
+function nowarfySyncSliderWithHardwareVolume() {
+    try {
+        const media = silentAudioLoop?.paused === false ? silentAudioLoop : (activeAudioEl && !activeAudioEl.paused ? activeAudioEl : null);
+        if (!media) return;
+        // El loop silencioso tiene volumen fijo: su nivel NO es el del sistema.
+        // Solo se sincroniza desde el elemento de música real.
+        if (media === silentAudioLoop) return;
+        const level = Math.max(0, Math.min(1, Number(media.volume)));
+        if (nowarfyHardwareVolumeLast !== null && Math.abs(level - nowarfyHardwareVolumeLast) < 0.005) return;
+        nowarfyHardwareVolumeLast = level;
+        const slider = document.getElementById('volumeSlider');
+        if (slider && document.activeElement !== slider) {
+            slider.value = level;
+            slider.style.background = `linear-gradient(to right, var(--accent) ${level * 100}%, #535353 ${level * 100}%)`;
+        }
+        lastVolume = level;
+        try { localStorage.setItem('nowarfy_vol', String(level)); } catch (_) {}
+        if (typeof nowarfyAuthUser !== 'undefined' && nowarfyAuthUser && typeof nowarfyRemoteSession !== 'undefined' && nowarfyRemoteSession && !nowarfyRemoteIsPlayer && typeof sendNowarfyCommand === 'function') {
+            void sendNowarfyCommand('volume', Math.round(level * 100));
+        }
+    } catch (_) {}
+}
+function setupHardwareVolumeSync() {
+    if (nowarfyHardwareVolumeTimer) return;
+    nowarfyHardwareVolumeTimer = window.setInterval(nowarfySyncSliderWithHardwareVolume, 700);
 }
 function stopSilentLoop() {
     if (!silentAudioLoop) return;
