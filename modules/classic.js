@@ -350,6 +350,7 @@
         try { graph.source.disconnect(); } catch (_) {}
         try { graph.analyser.disconnect(); } catch (_) {}
         try { graph.silentGain.disconnect(); } catch (_) {}
+        try { graph.outputGain?.disconnect(); } catch (_) {}
     }
 
     
@@ -498,6 +499,17 @@
         }
     }
 
+    // Volumen audible del modo retro: una vez que el elemento pasa por
+    // Web Audio, su .volume ya no manda. Manda esta ganancia.
+    function setClassicOutputVolume(value) {
+        const safe = Math.max(0, Math.min(1, Number(value) || 0));
+        if (!audioContext) return;
+        graphByMedia.forEach((graph) => {
+            try { graph.outputGain?.gain.setTargetAtTime(safe, audioContext.currentTime, 0.03); } catch (_) {}
+        });
+    }
+    try { window.nowarfySetClassicOutputVolume = setClassicOutputVolume; } catch (_) {}
+
     function makeAudioGraph(media) {
         const existing = graphByMedia.get(media);
         if (existing) return existing;
@@ -510,11 +522,17 @@
             analyser.smoothingTimeConstant = 0.78;
             const silentGain = context.createGain();
             silentGain.gain.value = 0;
+            const outputGain = context.createGain();
+            const sliderVolume = parseFloat(document.getElementById('volumeSlider')?.value);
+            outputGain.gain.value = Number.isFinite(sliderVolume)
+                ? Math.max(0, Math.min(1, sliderVolume))
+                : (Number.isFinite(lastVolume) ? Math.max(0, Math.min(1, lastVolume)) : 0.8);
             const graph = {
                 media,
                 source,
                 analyser,
                 silentGain,
+                outputGain,
                 frequencies: new Uint8Array(analyser.frequencyBinCount)
             };
             graphByMedia.set(media, graph);
@@ -538,7 +556,8 @@
 
         try {
             // Primero se asegura una ruta audible independiente del visualizador.
-            graph.source.connect(audioContext.destination);
+            graph.source.connect(graph.outputGain);
+            graph.outputGain.connect(audioContext.destination);
         } catch (error) {
             console.warn('[YouToo] No se pudo restablecer la salida de audio:', error);
             setAudioState('No se pudo restablecer la salida de audio del navegador.', 'warning');

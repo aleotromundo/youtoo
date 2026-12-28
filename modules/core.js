@@ -285,6 +285,7 @@ async function initNowarfyAuth() {
             nowarfySupabase.auth.onAuthStateChange((event, session) => {
                 const previousUser = nowarfyAuthUser;
                 nowarfyAuthUser = session?.user || null;
+                nowarfyAccessToken = session?.access_token || '';
 
                 if (nowarfyAuthUser) {
                     void loadNowarfyTaste();
@@ -547,7 +548,10 @@ async function setupNowarfyRemoteControl() {
 async function touchNowarfyRemoteDevice() {
     if (!nowarfySupabase || !nowarfyAuthUser || !nowarfyRemoteDeviceId) return;
     const deviceName = detectNowarfyDeviceName();
-    await nowarfySupabase.from('youtoo_remote_devices').update({ last_seen_at: new Date().toISOString(), role: nowarfyRemoteIsPlayer ? 'player' : 'controller', device_name: deviceName }).eq('id', nowarfyRemoteDeviceId).eq('user_id', nowarfyAuthUser.id);
+    const touchResult = await nowarfySupabase.from('youtoo_remote_devices').update({ last_seen_at: new Date().toISOString(), role: nowarfyRemoteIsPlayer ? 'player' : 'controller', device_name: deviceName }).eq('id', nowarfyRemoteDeviceId).eq('user_id', nowarfyAuthUser.id);
+    // Si este equipo volvió a latir, una despedida anterior ya no cuenta:
+    // el próximo cierre verdadero tiene que poder avisar otra vez.
+    if (!touchResult.error) nowarfyFarewellSent = false;
 }
 // Al cerrar la app, este equipo se marca ausente al instante para que el
 // otro avise la desconexión enseguida. Es best-effort: si el navegador
@@ -573,8 +577,13 @@ function nowarfySendFarewell() {
         }).catch(() => {});
     } catch (_) {}
 }
+// Solo pagehide: pasar a otra app (visibility hidden) NO es cerrar.
+// Antes la despedida salía en el primer ocultamiento y el candado
+// quedaba puesto para siempre, así que al cerrar de verdad ya no
+// avisaba nunca. Al volver a verse, el candado se libera.
 window.addEventListener('pagehide', nowarfySendFarewell);
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') nowarfySendFarewell(); });
+window.addEventListener('pageshow', () => { nowarfyFarewellSent = false; });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') nowarfyFarewellSent = false; });
 const nowarfyKnownDeviceIds = new Set();
 let nowarfyDeviceNoticeReady = false;
 let nowarfyDeviceNoticeCtx = null;

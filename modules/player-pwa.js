@@ -109,11 +109,14 @@ function applyPlaybackVolume(v) {
     nextAudioEl.volume = safe;
     freeVideoEl.volume = safe;
     if (ytPlayer && ytPlayer.setVolume) ytPlayer.setVolume(safe * 100);
+    // En modo retro el audio pasa por Web Audio: ahí el volumen real es
+    // la ganancia de salida del grafo, no el .volume del elemento.
+    try { window.nowarfySetClassicOutputVolume?.(safe); } catch (_) {}
     // El loop silencioso NUNCA sigue este volumen: queda fijo y audible
     // apenas un susurro, para que el stream multimedia esté tomado y los
     // botones físicos del celu manejen el volumen del sistema (que se
     // multiplica con el de la app). Subirlo acá sonaría un tono continuo.
-    try { if (silentAudioLoop) silentAudioLoop.volume = 0.01; } catch (_) {}
+    try { if (silentAudioLoop) silentAudioLoop.volume = 0.02; } catch (_) {}
     try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (_) {}
 }
 function applyVolume(v) {
@@ -201,6 +204,12 @@ function setupBackgroundPlaybackSupport() {
         try { navigator.mediaSession.playbackState = 'none'; } catch (e) {}
     }
     setupAudioSessionSupport();
+    // Con el primer gesto, el loop de ancla deja tomado el stream
+    // multimedia: ahí los botones físicos del celu controlan el volumen
+    // que se escucha mientras la app está abierta.
+    const unlockSilentLoop = () => { try { startSilentLoop(); } catch (_) {} };
+    window.addEventListener('pointerdown', unlockSilentLoop, { capture: true, passive: true });
+    window.addEventListener('keydown', unlockSilentLoop, { capture: true, passive: true });
 }
 function pauseNowarfyForExternalAudio() {
     if (NOWARFY_AUDIO_PRIORITY_MODE || externalAudioFocusInterrupted) return;
@@ -361,46 +370,20 @@ function setupAudioSessionSupport() {
 
 function startSilentLoop() {
     if (!silentAudioLoop || externalAudioFocusInterrupted) return;
-    try { silentAudioLoop.volume = 0.01; } catch (_) {}
+    try { silentAudioLoop.volume = 0.02; } catch (_) {}
     try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (_) {}
     if (silentAudioLoop.ended) silentAudioLoop.currentTime = 0;
     const playAttempt = silentAudioLoop.play();
     if (playAttempt?.catch) playAttempt.catch(() => {});
 }
-// Botones físicos de volumen del celu: el navegador web no expone un
-// evento para leerlos. El puente posible es este: mientras la app tiene
-      // el audio tomado (loop silencioso + sesión de reproducción), los botones
-// manejan el volumen multimedia del sistema, y acá reflejamos ese nivel
-// en el slider para que quede sincronizado con el control en pantalla.
-// Si este equipo es control remoto, el nivel se manda al reproductor activo.
-let nowarfyHardwareVolumeTimer = null;
-let nowarfyHardwareVolumeLast = null;
-function nowarfySyncSliderWithHardwareVolume() {
-    try {
-        const media = silentAudioLoop?.paused === false ? silentAudioLoop : (activeAudioEl && !activeAudioEl.paused ? activeAudioEl : null);
-        if (!media) return;
-        // El loop silencioso tiene volumen fijo: su nivel NO es el del sistema.
-        // Solo se sincroniza desde el elemento de música real.
-        if (media === silentAudioLoop) return;
-        const level = Math.max(0, Math.min(1, Number(media.volume)));
-        if (nowarfyHardwareVolumeLast !== null && Math.abs(level - nowarfyHardwareVolumeLast) < 0.005) return;
-        nowarfyHardwareVolumeLast = level;
-        const slider = document.getElementById('volumeSlider');
-        if (slider && document.activeElement !== slider) {
-            slider.value = level;
-            slider.style.background = `linear-gradient(to right, var(--accent) ${level * 100}%, #535353 ${level * 100}%)`;
-        }
-        lastVolume = level;
-        try { localStorage.setItem('nowarfy_vol', String(level)); } catch (_) {}
-        if (typeof nowarfyAuthUser !== 'undefined' && nowarfyAuthUser && typeof nowarfyRemoteSession !== 'undefined' && nowarfyRemoteSession && !nowarfyRemoteIsPlayer && typeof sendNowarfyCommand === 'function') {
-            void sendNowarfyCommand('volume', Math.round(level * 100));
-        }
-    } catch (_) {}
-}
-function setupHardwareVolumeSync() {
-    if (nowarfyHardwareVolumeTimer) return;
-    nowarfyHardwareVolumeTimer = window.setInterval(nowarfySyncSliderWithHardwareVolume, 700);
-}
+// Botones físicos de volumen del celu: la web no puede leer el nivel
+// físico del sistema ni mover el slider con cada pulsación (no hay API
+// para eso). El puente real es otro: mientras suena música (o el loop
+// de ancla está activo), Android/iOS asignan los botones al stream
+// multimedia y el volumen que se escucha cambia de verdad; el slider
+// de la app se multiplica con ese nivel. Acá no se lee ningún volumen
+// ajeno: solo se garantiza que el stream quede tomado al primer gesto.
+function setupHardwareVolumeSync() {}
 function stopSilentLoop() {
     if (!silentAudioLoop) return;
     silentAudioLoop.pause();
@@ -430,6 +413,10 @@ function updateMediaSession(song) {
                 const duration = getDuration();
                 if (duration && Number.isFinite(d.seekTime)) commitSeek(d.seekTime / duration);
             });
+            // Si el navegador expone volumen por Media Session (auriculares
+            // con botones, algunos Android), se mueve el slider de la app.
+            registerAction('volumeup', () => adjustVolume(0.1));
+            registerAction('volumedown', () => adjustVolume(-0.1));
             mediaSessionHandlersReady = true;
             mediaSessionSongKey = nextSongKey;
         }
